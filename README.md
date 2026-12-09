@@ -39,7 +39,7 @@ Spanish (Latin America) is the default. All twelve starter languages work offlin
    cd ~/Downloads
    sha256sum --check SHA256SUMS.txt
    dpkg-deb --info lingua-lab_*.deb
-   sudo apt install "$PWD/lingua-lab_*.deb"
+   sudo apt install "$PWD"/lingua-lab_*.deb
    ```
 
    Use the absolute path: `apt` resolves a bare filename as a package name. The package depends on `python3` and `python3-tk`. It recommends `ffmpeg`, `espeak-ng`, `python3-fastapi` and `python3-uvicorn`; without them the matching features explain what is missing.
@@ -263,7 +263,7 @@ Verified on the build machine (Linux, Python 3.14.4, Tk 8.6, Wayland session wit
 Not verified here, and not claimed as passing:
 
 - Windows and macOS launchers and windows. They are included but this machine cannot run them.
-- The GitHub CI matrix and tag release. No push was made.
+- The GitHub CI matrix and the tag release workflow. The v0.3.0 package and checksum are published from the tag.
 - Real LM Studio, Ollama or llama.cpp replies; providers are tested against local fake servers.
 - Real Piper, Kokoro, whisper.cpp or silero-vad audio, and no microphone or speaker was used. Speech, VAD and phoneme paths are tested with mocked or absent engines; `ffmpeg` clip and frame generation ran for real.
 - Real EPUB files beyond the generated test fixtures, and no subtitle/media file from the wild.
