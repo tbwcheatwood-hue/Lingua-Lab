@@ -2,7 +2,13 @@
 
 A native desktop study app for Linux, Windows, and macOS. It opens in its own window, not a browser. It uses Python 3.10+ and Tcl/Tk. Offline practice needs no model and no extra package.
 
-![Lingua Lab’s native window showing a Spanish café flashcard](docs/spanish-flashcard.jpg)
+**Version 0.2.0** is the five-phase upgrade of v0.1: a package split, versioned JSON decks, SQLite progress with FSRS, CSV/Anki import and backups, a configurable local tutor, optional speech, and faster practice with a progress dashboard.
+
+## Screenshots
+
+No up-to-date screenshot is checked in. The machine used for this release runs a Wayland session where `ffmpeg -f x11grab` records black frames, the GNOME Shell screenshot API answers `AccessDenied`, and the screenshot portal request was cancelled, so the window could not be captured. The v0.1 `docs/spanish-flashcard.jpg` was removed because it showed the old three-tab UI.
+
+To add current screenshots, start the app from a checkout and use your desktop screenshot tool (GNOME Screenshot or Spectacle on Linux, Snipping Tool on Windows, Shift-Cmd-4 on macOS). Useful views: **Offline practice** after **Reveal translation**, **03 Progress** with a few reviews, and **04 Connection** with a provider and the speech settings.
 
 ## What you can do
 
@@ -162,15 +168,15 @@ Export the current deck as JSON, or the progress as JSON or CSV, from **Connecti
 | `decks/` | Versioned JSON starter decks with stable card IDs |
 | `engine/` | Provider adapters, prompts and bounded HTTP |
 | `ui/` | Window, views, progress dashboard, dialogs, widgets and shortcuts |
-| `decks/` | Versioned JSON starter decks |
 | `engines.py`, `lessons.py` | Compatibility shims for the v0.1 import paths |
 | `engine/speech.py` | Optional local TTS, playback, recording, transcription and the audio cache |
 | `docs/SETUP.md` | Provider, speech, data and troubleshooting guide |
-| `test_lingua.py` | Offline study, both API protocols, and native UI checks |
+| `tests/` | pytest suite for scheduling, storage, migration, imports, backups, providers, speech and the window |
+| `test_lingua.py` | Compatibility checks for the v0.1 import paths, both API protocols and the native window |
 | `packaging/` | Debian builder, desktop entry, icon and shortcut command |
 | `packaging/verify-deb.sh` | Verifies a built `.deb` from a throwaway root |
-
-The Linux window and both API protocols were tested against local fixtures. Windows and macOS launchers ship with the source but have not been tested on those operating systems.
+| `.github/workflows/ci.yml` | Linux, Windows and macOS test matrix, plus a Debian package job |
+| `.github/workflows/release.yml` | Tag-triggered test, build, verify and release upload |
 
 ## Test and build
 
@@ -180,4 +186,29 @@ sh packaging/build-deb.sh      # writes dist/lingua-lab_<version>_all.deb
 sh packaging/verify-deb.sh dist/lingua-lab_*_all.deb
 ```
 
-The native UI test runs when a display is available (`LINGUA_GUI_TEST=1` on Windows or macOS). The release workflow in `.github/workflows/release.yml` runs when a `v*` tag is pushed: it tests the source, builds and verifies the package, and attaches the `.deb` and `SHA256SUMS.txt` to the release.
+The window tests run when a display is available. CI sets `LINGUA_GUI_TEST=1` on Windows and macOS and uses `xvfb-run` on Linux.
+
+### Results for this release
+
+Verified on the build machine (Linux, Python 3.14.4, Tk 8.6, real `DISPLAY=:0`):
+
+- `python -m pytest` — **90 passed, 1 skipped** in 6.9 s. The skip is the deliberate “fsrs is not installed” case; `fsrs` 6.3.4 is installed here, so the SM-2 fallback for that path is covered by the Debian build instead.
+- Window smoke: first-run banner, Space reveal, 1–4 rating, cloze, dictation with standard spelling, progress filters, lookup without a model, import preview/commit, clean close.
+- `sh packaging/build-deb.sh` then `sh packaging/verify-deb.sh` — OK: 12 decks and 144 cards inside the package, launcher from a path with spaces, shortcut installed/idempotent/removed/exit 2 when the app is missing, window opens with Spanish and reveals a card.
+- No push was made, so the CI matrix has **not run**. `.github/workflows/ci.yml` is ready for Linux, Windows and macOS on Python 3.10, 3.11 and 3.12, plus a Debian job that builds and verifies the package under `xvfb-run`.
+
+Not verified here, and not claimed as passing:
+
+- Windows and macOS launchers and native windows. They are included and run from their own folder, but this machine cannot run them.
+- Real LM Studio, Ollama or llama.cpp model replies. Providers are tested against local fake servers for both protocols, model discovery, token headers, cloud-tag rejection and invalid replies.
+- Real audio: Piper, Kokoro, espeak-ng, faster-whisper and whisper.cpp are absent, and no microphone or speaker was used. All speech paths are tested with mocked processes for missing, slow, cancelled and failing engines, playback and recording.
+- Screenshots, as explained above.
+
+## What shipped in 0.2.0
+
+- **Structure:** thin `lingua_lab.py`; `core/` for decks, SQLite, scheduling, study, legacy import, exchange and jobs; `engine/` for providers, prompts, schema, speech and HTTP; `ui/` for the window, views, dialogs and shortcuts. `engines.py` and `lessons.py` stay as shims. `pyproject.toml` with `dev`, `anki`, `tts`, `stt` and `ai-speech` extras. Versioned JSON decks with stable IDs. Debian builder, tag-release workflow, idempotent desktop shortcut.
+- **Data:** SQLite in the user data folder, transactional migrations, review events with card state, FSRS (SM-2 fallback labelled), v0.1 import with backup and no invented history, CSV/Anki import with preview and merge/skip, JSON/CSV export, checksummed backup and restore.
+- **Tutor and speech:** LM Studio, Ollama and any OpenAI-compatible local server, model discovery, two-step connection test, LAN/loopback-only addresses, schema-validated role-play, writing corrections and lookup with plain-text fallback; optional Piper/Kokoro/system TTS with cache, 0.75× and clear-cache, optional faster-whisper/whisper.cpp with push-to-talk and word comparison.
+- **Practice:** focus-aware shortcuts with buttons for each, cloze and dictation drills, accent-aware answer checking, non-blocking lookup with Add to Deck, progress dashboard with local-day due counts, streak, accuracy chart and weakest cards, and an offline Spanish first run.
+
+New settings include: provider (kind, address, model, in-memory token), scheduler preference, CEFR level, scenario, topic, drill, coaching-note toggle, speech engine and model paths, input device, cache limit, and the onboarding flag. Tokens and transcripts are never written to disk.

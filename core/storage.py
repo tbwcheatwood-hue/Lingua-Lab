@@ -517,7 +517,8 @@ class Storage:
     # -- statistics --------------------------------------------------------
     def daily_counts(self, days: int = 365) -> list[dict]:
         """Reviews per local day, oldest first, for the last ``days`` days."""
-        start = (date.today() - timedelta(days=days - 1)).isoformat()
+        today = date.fromisoformat(local_day(self.clock()))
+        start = (today - timedelta(days=days - 1)).isoformat()
         rows = self.conn.execute(
             "SELECT local_day, COUNT(*) AS reviews, SUM(CASE WHEN rating >= 3 THEN 1 ELSE 0 END) AS correct"
             " FROM review_events WHERE local_day >= ? GROUP BY local_day ORDER BY local_day",
@@ -530,7 +531,7 @@ class Storage:
 
     def streak(self, today: str | None = None) -> int:
         """Consecutive local days with at least one review, ending today or yesterday."""
-        today = today or date.today().isoformat()
+        today = today or local_day(self.clock())
         rows = self.conn.execute("SELECT DISTINCT local_day FROM review_events ORDER BY local_day DESC")
         days = [row["local_day"] for row in rows]
         if not days:
@@ -552,7 +553,7 @@ class Storage:
         return count
 
     def reviewed_today(self, today: str | None = None) -> int:
-        today = today or date.today().isoformat()
+        today = today or local_day(self.clock())
         return self.conn.execute(
             "SELECT COUNT(*) FROM review_events WHERE local_day = ?", (today,)
         ).fetchone()[0]

@@ -80,8 +80,7 @@ def cloze_prompt(card) -> tuple[str, str]:
     single-word phrase is asked as a whole.
     """
     if getattr(card, "cloze", None) and "___" in card.cloze:
-        prompt, answer = card.cloze.split("___", 1)
-        return f"{prompt}___", answer.strip() or card.back
+        return card.cloze, card.back
     words = card.back.split()
     if len(words) < 2:
         return card.front, card.back
