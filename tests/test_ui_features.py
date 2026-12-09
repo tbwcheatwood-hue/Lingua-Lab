@@ -16,10 +16,10 @@ pytestmark = pytest.mark.skipif(not DISPLAY, reason="no graphical session")
 
 
 @pytest.fixture
-def app(tmp_path):
+def app(tmp_path, gui_root):
     from ui.app import LinguaLab
 
-    root = tk.Tk()
+    root = tk.Toplevel(gui_root)
     application = LinguaLab(root, tmp_path / "progress.json")
     root.update()
     yield root, application

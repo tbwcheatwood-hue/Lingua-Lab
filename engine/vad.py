@@ -151,13 +151,13 @@ class VadMonitor(threading.Thread):
         self.silence_seconds = silence_seconds
         self.minimum_seconds = minimum_seconds
         self.timeout = timeout
-        self._stop = threading.Event()
+        self._cancel_event = threading.Event()
         self.spoke = False
         self.heard_seconds = 0.0
         self.checked_seconds = 0.0
 
     def cancel(self) -> None:
-        self._stop.set()
+        self._cancel_event.set()
 
     def run(self) -> None:
         frame_bytes = int(16000 * FRAME_SECONDS) * 2
@@ -167,7 +167,7 @@ class VadMonitor(threading.Thread):
         offset = 0
         began = time.monotonic()
         try:
-            while not self._stop.is_set():
+            while not self._cancel_event.is_set():
                 if time.monotonic() - began > self.timeout:
                     self._finish(False, "No answer was detected before the time limit.")
                     return
@@ -182,7 +182,7 @@ class VadMonitor(threading.Thread):
                     offset = size
                     usable = len(raw) - (len(raw) % frame_bytes)
                     for index in range(0, usable, frame_bytes):
-                        if self._stop.is_set():
+                        if self._cancel_event.is_set():
                             return
                         level = frame_rms(raw[index : index + frame_bytes])
                         if level >= self.threshold:
@@ -200,11 +200,11 @@ class VadMonitor(threading.Thread):
                     self.checked_seconds = voiced
                 time.sleep(0.05)
         finally:
-            if not self.spoke and not self._stop.is_set():
+            if not self.spoke and not self._cancel_event.is_set():
                 self._finish(False, "No speech was detected. Check the microphone.")
 
     def _finish(self, ok: bool, message: str) -> None:
-        self._stop.set()
+        self._cancel_event.set()
         try:
             self.on_done(ok, message, self.heard_seconds)
         except Exception:  # noqa: BLE001 - a callback must not kill the thread

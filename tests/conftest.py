@@ -1,6 +1,7 @@
 """Shared fixtures. No network and no display are needed to import these."""
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 
@@ -14,6 +15,26 @@ from core.decks import catalog  # noqa: E402
 from core.storage import Storage  # noqa: E402
 
 NOW = 1_700_000_000  # 2023-11-14 22:13:20 UTC
+
+
+@pytest.fixture(scope="session")
+def gui_root():
+    """One Tk root for the whole run.
+
+    Tk on macOS aborts when a test process creates and destroys many roots.
+    Keep one hidden root and give each test its own Toplevel instead.
+    """
+    if not (os.environ.get("DISPLAY") or os.environ.get("LINGUA_GUI_TEST")):
+        pytest.skip("no graphical session")
+    import tkinter as tk
+
+    root = tk.Tk()
+    root.withdraw()
+    yield root
+    try:
+        root.destroy()
+    except tk.TclError:
+        pass
 
 
 @pytest.fixture

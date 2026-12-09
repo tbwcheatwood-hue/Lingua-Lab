@@ -75,8 +75,19 @@ class ServerTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("DISPLAY") or os.environ.get("LINGUA_GUI_TEST"), "No graphical session")
     def test_native_window_workflow(self):
         import tkinter as tk
-        root = tk.Tk()
-        self.addCleanup(root.destroy)
+
+        # The pytest window tests keep one hidden Tk root for the whole run.
+        # A second root would make StringVar use the first interpreter, so use
+        # a Toplevel there. A standalone unittest run gets its own root.
+        root = tk.Toplevel(tk._default_root) if tk._default_root is not None else tk.Tk()
+
+        def cleanup():
+            try:
+                root.destroy()
+            except tk.TclError:
+                pass
+
+        self.addCleanup(cleanup)
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "progress.json"
             app = LinguaLab(root, path)
@@ -121,6 +132,9 @@ class ServerTests(unittest.TestCase):
             self.assertNotIn("secret-local-token", raw)
             self.assertEqual(app.store.counter("ai_replies:Spanish (Latin America)"), 2)
             self.assertEqual(app.store.quiz_best("Spanish (Latin America)", "First words"), 6)
+            # Close the window and database before TemporaryDirectory removes
+            # the file; Windows keeps a lock until the connection is closed.
+            app.close()
 
     def wait(self, root, app):
         deadline = time.monotonic() + 5

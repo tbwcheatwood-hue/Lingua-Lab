@@ -1,6 +1,7 @@
 """Speech with mocked engines: missing, slow, cancelled and failing operations."""
 from __future__ import annotations
 
+import io
 import pathlib
 import subprocess
 import sys
@@ -16,7 +17,7 @@ WAV = b"RIFF" + b"\x00" * 400
 class FakeProcess:
     def __init__(self, returncode=None):
         self.returncode = returncode
-        self.stderr = open("/dev/null", "rb")
+        self.stderr = io.BytesIO(b"")
         self.terminated = False
 
     def poll(self):
