@@ -23,14 +23,16 @@ from core.exchange import (
 from core.jobs import JobRunner
 from core.legacy import LegacyError, import_v01
 from core.paths import backups_dir, database_path, exports_dir, legacy_profile_path
-from core.scheduler import Scheduler, scheduler_status, select_scheduler
+from core.exchange import card_id_for
+from core.scheduler import Rating, Scheduler, scheduler_status, select_scheduler
 from core.storage import Storage
 from core.study import StudySession
 from core.textnorm import compare_words, comparison_text
 from engine.prompts import LEVELS, MODES, SCENARIOS
 from engine.providers import ENGINES
 from engine.speech import STT_VALUES, TTS_VALUES, SpeechConfig, SpeechError, SpeechService
-from ui.dialogs import ImportDialog
+from ui.dialogs import ImportDialog, LookupDialog
+from ui.progress import ALL_DECKS, ProgressView
 from ui.shortcuts import Shortcuts
 from ui.theme import PALETTE, apply_style
 from ui.views import ConnectView, PracticeView, TutorView
@@ -69,6 +71,8 @@ class LinguaLab:
         self.last_reply: tuple | None = None
         self._record_target = ""
         self._record_callback = None
+        self._lookup = None
+        self._onboarded_done = False
 
         self.store = Storage(self.db_path, self.clock)
         self.scheduler_pref = str(self.store.get_setting("scheduler", "auto"))
@@ -80,6 +84,7 @@ class LinguaLab:
         self._speech_handlers: dict[int, object] = {}
         self._speech_cancel: threading.Event | None = None
         self.import_legacy_if_needed()
+        self._onboarded_done = self.store.get_setting("onboarded") is not None
 
         saved = self.store.settings()
         self.providers = dict(saved.get("providers") or {})
@@ -111,6 +116,8 @@ class LinguaLab:
         self.endpoint = tk.StringVar()
         self.model = tk.StringVar()
         self.token = tk.StringVar()
+        self.drill = tk.StringVar(value=saved.get("drill") if saved.get("drill") in ("Flashcards", "Cloze", "Dictation") else "Flashcards")
+        self.show_corrections = tk.BooleanVar(value=bool(saved.get("show_corrections", True)))
         self.tts_choice = tk.StringVar(value=_choice(self.speech_config.tts_engine, TTS_VALUES, "Auto"))
         self.stt_choice = tk.StringVar(value=_choice(self.speech_config.stt_engine, STT_VALUES, "Auto"))
         self.piper_model = tk.StringVar(value=self.speech_config.piper_model)
@@ -120,14 +127,19 @@ class LinguaLab:
         self.setup_shell()
         self.tutor = TutorView(self, self.tutor_panel)
         self.practice = PracticeView(self, self.practice_panel)
+        self.progress_view = ProgressView(self, self.progress_panel)
         self.connect = ConnectView(self, self.connect_panel)
         self.expose_widgets()
 
         self.connect.load_engine(self.last_engine)
         self.activate_language()
         self.install_shortcuts()
-        self.root.after(75, self.process_jobs)
+        self.tabs.bind("<<NotebookTabChanged>>", lambda _: self.on_tab_changed())
+        self._after_id = self.root.after(75, self.process_jobs)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.tabs.select(self.practice_panel)
+        if not self._onboarded_done:
+            self.practice.show_first_run()
         if self.legacy_note:
             self.set_status(self.legacy_note)
 
@@ -202,11 +214,13 @@ class LinguaLab:
         self.tabs.pack(fill="both", expand=True, padx=22, pady=(0, 18))
         self.tutor_panel = ttk.Frame(self.tabs, padding=14)
         self.practice_panel = ttk.Frame(self.tabs, padding=14)
+        self.progress_panel = ttk.Frame(self.tabs, padding=14)
         self.connect_panel = ttk.Frame(self.tabs, padding=14)
         for panel, title in (
             (self.tutor_panel, "01  AI tutor"),
             (self.practice_panel, "02  Offline practice"),
-            (self.connect_panel, "03  Connection"),
+            (self.progress_panel, "03  Progress"),
+            (self.connect_panel, "04  Connection"),
         ):
             self.tabs.add(panel, text=title)
 
@@ -230,14 +244,65 @@ class LinguaLab:
         self.cards_button = self.practice.cards_button
         self.quiz_button = self.practice.quiz_button
         self.topic_box = self.practice.topic_box
+        self.drill_box = self.practice.drill_box
         self.engine_box = self.connect.engine_box
         self.model_box = self.connect.model_box
         self.scan_button = self.connect.scan_button
+        self.test_button = self.connect.test_button
         self.conn_note = self.connect.conn_note
 
     def install_shortcuts(self) -> None:
-        self.shortcuts = Shortcuts(self.root, {"escape": self.escape})
+        self.shortcuts = Shortcuts(
+            self.root,
+            {
+                "space": self.shortcut_reveal,
+                "1": lambda: self.shortcut_rate(Rating.AGAIN),
+                "2": lambda: self.shortcut_rate(Rating.HARD),
+                "3": lambda: self.shortcut_rate(Rating.GOOD),
+                "4": lambda: self.shortcut_rate(Rating.EASY),
+                "r": lambda: self.shortcut_audio(slow=False),
+                "s": lambda: self.shortcut_audio(slow=True),
+                "m": self.shortcut_speak,
+                "l": self.lookup,
+                "escape": self.escape,
+            },
+        )
         self.shortcuts.install()
+
+    def on_tab_changed(self) -> None:
+        try:
+            if self.tabs.index(self.tabs.select()) == self.tabs.index(self.progress_panel):
+                self.progress_view.refresh()
+        except (tk.TclError, ValueError):
+            pass
+
+    def practice_active(self) -> bool:
+        try:
+            return self.tabs.select() == str(self.practice_panel)
+        except tk.TclError:
+            return False
+
+    def shortcut_reveal(self) -> None:
+        if self.practice_active() and not self.practice.back.cget("text"):
+            self.practice.reveal()
+
+    def shortcut_rate(self, rating: Rating) -> None:
+        if self.practice_active() and self.practice.back.cget("text"):
+            self.practice.rate(rating)
+
+    def shortcut_audio(self, slow: bool) -> None:
+        card = self.practice.current_card() if self.practice_active() else None
+        if card is not None:
+            self.speak(card.back, slow=slow)
+        else:
+            self.replay_last(slow=slow)
+
+    def shortcut_speak(self) -> None:
+        card = self.practice.current_card() if self.practice_active() else None
+        if card is not None:
+            self.practice.shadow(card)
+        else:
+            self.shadow_last()
 
     # Practice state lives in the practice view; expose it for scripts and tests.
     @property
@@ -497,7 +562,7 @@ class LinguaLab:
             done = self._speech_handlers.pop(speech.generation, None)
             if done is not None:
                 done(speech.value, speech.error)
-        self.root.after(75, self.process_jobs)
+        self._after_id = self.root.after(75, self.process_jobs)
 
     # -- settings ----------------------------------------------------------
     def current_server(self) -> tuple[str, str, str]:
@@ -513,6 +578,8 @@ class LinguaLab:
                     "engine": self.engine.get(),
                     "scenario": self.scenario.get(),
                     "topic": self.topic.get(),
+                    "drill": self.drill.get(),
+                    "show_corrections": bool(self.show_corrections.get()),
                     "providers": self.providers,
                     "scheduler": self.scheduler_pref,
                 }
@@ -558,9 +625,58 @@ class LinguaLab:
     def finish_import(self, result) -> None:
         self.topic.set(result.topic)
         self.activate_language()
+        self.topic_box.configure(values=self.session.topics(self.active_language))
+        self.progress_view.refresh()
         self.set_status(
             f"Imported {result.added} card(s) into {result.topic}; {result.skipped} skipped."
         )
+
+    def lookup(self, phrase: str | None = None, context: str = "") -> None:
+        """Look up a selected word or the current card without blocking study."""
+        if phrase is None:
+            phrase = self.practice.example_selection() if self.practice_active() else ""
+            if not phrase:
+                phrase = self.tutor.selected_text()
+            if not phrase and self.practice_active():
+                card = self.practice.current_card()
+                phrase = card.back if card else ""
+        if not context:
+            history = self.messages.get(self.key()) or []
+            context = "\n".join(text for role, text in history[-4:] if role == "assistant")
+        self._lookup = LookupDialog(self, phrase or "", context)
+
+    def add_card(self, front: str, back: str, tag: str = "lookup") -> int:
+        front = " ".join((front or "").split())[:500]
+        back = " ".join((back or "").split())[:500]
+        if not front or not back:
+            return 0
+        language = self.active_language
+        card = {
+            "id": card_id_for(language, front, back),
+            "front": front,
+            "back": back,
+            "accept": [],
+            "tags": [tag],
+        }
+        added, _skipped = self.store.add_cards([card], "imported", language, "Imported", tag)
+        if added:
+            self.topic_box.configure(values=self.session.topics(language))
+            self.set_status(f"Added “{back}” to the Imported deck.")
+            self.progress_view.refresh()
+        return added
+
+    def open_ai_setup(self) -> None:
+        self.tabs.select(self.connect_panel)
+        self.set_status("Set up a local model here. Offline practice keeps working without one.")
+
+    def mark_onboarded(self) -> None:
+        if self._onboarded_done:
+            return
+        self._onboarded_done = True
+        try:
+            self.store.set_setting("onboarded", True)
+        except (OSError, ValueError):
+            pass
 
     def export_deck(self) -> None:
         path = filedialog.asksaveasfilename(
@@ -667,6 +783,7 @@ class LinguaLab:
             self.level.set(saved["level"])
         self.activate_language()
         self.connect.load_engine(self.last_engine)
+        self.progress_view.refresh()
 
     def scheduler_summary(self) -> str:
         status = scheduler_status()
@@ -674,6 +791,12 @@ class LinguaLab:
 
     def close(self) -> None:
         self._alive = False
+        if getattr(self, "_after_id", None) is not None:
+            try:
+                self.root.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+            self._after_id = None
         self.practice.stop_timers()
         self.save()
         self.store.close()

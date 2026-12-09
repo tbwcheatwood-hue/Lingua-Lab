@@ -7,7 +7,14 @@ from tkinter import filedialog, messagebox, ttk
 
 from core.decks import NOTES
 from core.scheduler import Rating
-from core.textnorm import comparison_text
+from core.textnorm import (
+    accepted_answers,
+    check_answer,
+    cloze_prompt,
+    compare_words,
+    comparison_text,
+    confusable_answers,
+)
 from engine import tutor
 from engine.prompts import MODES, SCENARIOS
 from engine.providers import ENGINES, TutorError, models, test_connection
@@ -18,6 +25,8 @@ HINT = {
     "Role-play": "Scenario: {scenario}. Start with AI or write your first line to begin.",
     "Correct my writing": "Paste or type a sentence or short paragraph. The tutor will suggest a natural rewrite and explain what changed.",
 }
+DRILLS = ("Flashcards", "Cloze", "Dictation")
+SHORTCUT_HINT = "Space reveal  ·  1–4 rate  ·  R replay  ·  S slow  ·  M speak  ·  L look up  ·  Esc stop or cancel"
 
 
 class TutorView:
@@ -53,6 +62,7 @@ class TutorView:
         scroll.pack(side="right", fill="y")
         self.transcript.tag_configure("head", foreground=palette.green, font=(kit.family, 9, "bold"), spacing1=6)
         self.transcript.tag_configure("body", spacing3=9)
+        self.transcript.bind("<Double-Button-1>", lambda _: self.app.lookup())
 
         self.status = kit.label(p, "Ready", fg=palette.muted, anchor="w", justify="left", wraplength=680)
         self.status.pack(fill="x", pady=(8, 5))
@@ -88,14 +98,26 @@ class TutorView:
         self.slow_button.pack(side="left", padx=(6, 0))
         self.speak_button = kit.button(speech, "Shadow reply (M)", lambda: self.app.shadow_last())
         self.speak_button.pack(side="left", padx=(6, 0))
-        self.speech_note = kit.label(speech, "", 9, palette.muted, anchor="w", justify="left", wraplength=360)
+        self.lookup_button = kit.button(speech, "Look up word (L)", lambda: self.app.lookup())
+        self.lookup_button.pack(side="left", padx=(6, 0))
+        self.stop_button = kit.button(speech, "Stop (Esc)", self.app.escape)
+        self.stop_button.pack(side="left", padx=(6, 0))
+        self.corrections = ttk.Checkbutton(
+            speech,
+            text="Coaching notes",
+            variable=self.app.show_corrections,
+            command=self.app.save,
+        )
+        self.corrections.pack(side="left", padx=(10, 0))
+        self.speech_note = kit.label(speech, "", 9, palette.muted, anchor="w", justify="left", wraplength=220)
         self.speech_note.pack(side="left", padx=(10, 0))
         kit.label(
             p,
-            "Type a reply or paste text from your dictation app. Ctrl / ⌘ + Enter sends.",
+            "Select words in a reply and press L to look them up. Ctrl / ⌘ + Enter sends.",
             9,
             palette.muted,
         ).pack(anchor="w", pady=(6, 0))
+        kit.label(p, SHORTCUT_HINT, 8, palette.muted).pack(anchor="w", pady=(2, 0))
 
     def render(self) -> None:
         app = self.app
@@ -117,6 +139,12 @@ class TutorView:
             w.insert("end", value + "\n", "body")
         w.configure(state="disabled")
         w.see("end")
+
+    def selected_text(self) -> str:
+        try:
+            return self.transcript.get("sel.first", "sel.last").strip()
+        except tk.TclError:
+            return ""
 
     def set_status(self, text: str, error: bool = False) -> None:
         self.status.configure(text=text, fg=self.app.palette.red if error else self.app.palette.muted)
@@ -192,6 +220,8 @@ class TutorView:
                         self.draft.insert("1.0", value)
                 self.set_status(error, error=True)
                 return
+            if reply.kind == "roleplay" and reply.data is not None and not app.show_corrections.get():
+                reply.data = {**reply.data, "coaching_note": ""}
             text = reply.display()
             app.messages[key] = [*updated, ("assistant", text)][-40:]
             if app.key() == key:
@@ -205,7 +235,7 @@ class TutorView:
 
 
 class PracticeView:
-    """Offline flashcards, quizzes, dictation and the four review answers."""
+    """Offline flashcards, quizzes, cloze and dictation with four review answers."""
 
     def __init__(self, app, frame: ttk.Frame) -> None:
         self.app = app
@@ -216,17 +246,24 @@ class PracticeView:
         self.quiz: list = []
         self.q_index = 0
         self.q_score = 0
+        self.drill_state: dict | None = None
+        self.entry_var = tk.StringVar()
+        self.banner = None
         self._build()
 
     def _build(self) -> None:
         p = self.frame
         kit = self.app.kit
         palette = self.app.palette
+        self.banner = ttk.Frame(p, style="Card.TFrame", padding=(14, 10))
+
         row = ttk.Frame(p)
         row.pack(fill="x", pady=(0, 8))
         self.topic_box = kit.combo(row, self.app.topic, (), 16, self.reset)
         self.topic_box.pack(side="left")
-        self.cards_button = kit.button(row, "Flashcards", self.reset)
+        self.drill_box = kit.combo(row, self.app.drill, DRILLS, 12, self.reset)
+        self.drill_box.pack(side="left", padx=(7, 0))
+        self.cards_button = kit.button(row, "Start round", self.reset)
         self.cards_button.pack(side="left", padx=7)
         self.quiz_button = kit.button(row, "Quick quiz", self.start_quiz, True)
         self.quiz_button.pack(side="left")
@@ -243,10 +280,53 @@ class PracticeView:
         self.front.pack(fill="x", pady=(6, 4))
         self.back = kit.label(self.study_card, "", 15, palette.green, palette.card, wraplength=650, justify="left", anchor="w")
         self.back.pack(fill="x")
+        self.example = tk.Text(
+            self.study_card,
+            height=2,
+            wrap="word",
+            font=(kit.family, 14),
+            bg=palette.card,
+            fg=palette.ink,
+            relief="flat",
+            highlightthickness=0,
+            padx=0,
+            pady=2,
+            state="disabled",
+            takefocus=1,
+            selectbackground="#bde2cc",
+            cursor="arrow",
+        )
+        self.example.pack(fill="x")
+        self.example.bind("<Double-Button-1>", lambda _: self.app.lookup())
         self.actions = ttk.Frame(self.study_card, style="Card.TFrame")
         self.actions.pack(fill="x", pady=(10, 0))
         self.note = kit.label(p, "", 10, palette.muted, anchor="w", wraplength=680, justify="left")
         self.note.pack(fill="x", pady=(8, 0))
+        kit.label(p, SHORTCUT_HINT, 8, palette.muted).pack(anchor="w", pady=(2, 0))
+
+    # -- first run ---------------------------------------------------------
+    def show_first_run(self) -> None:
+        kit = self.app.kit
+        palette = self.app.palette
+        for widget in self.banner.winfo_children():
+            widget.destroy()
+        kit.label(
+            self.banner,
+            "Start here: Spanish works offline. Reveal the card, then choose Again, Hard, Good or Easy.",
+            10,
+            palette.ink,
+            palette.card,
+            "bold",
+            wraplength=520,
+            justify="left",
+        ).pack(side="left")
+        kit.button(self.banner, "Set up local AI", self.app.open_ai_setup).pack(side="right")
+        kit.button(self.banner, "Dismiss", self.dismiss_first_run).pack(side="right", padx=6)
+        self.banner.pack(fill="x", pady=(0, 10), before=self.study_card)
+
+    def dismiss_first_run(self) -> None:
+        self.banner.pack_forget()
+        self.app.mark_onboarded()
 
     # -- data --------------------------------------------------------------
     def update_progress(self) -> None:
@@ -261,7 +341,6 @@ class PracticeView:
             f"  ·  Scheduler: {app.scheduler_name}"
         )
 
-    # -- flashcards --------------------------------------------------------
     def reset(self) -> None:
         app = self.app
         if not hasattr(app, "session"):
@@ -271,6 +350,7 @@ class PracticeView:
         self.pile = app.session.queue(language, topic)
         self.due_count = app.session.due_count(self.pile)
         self.card_index = 0
+        self.drill_state = None
         self.update_progress()
         self.note.configure(
             text=app.catalog.note(language)
@@ -278,36 +358,72 @@ class PracticeView:
             else NOTES.get(language, "Practice at your own pace. Cards you miss return sooner.")
         )
         self.show_card()
+        self.app.save()
 
     def clear_actions(self) -> None:
         for widget in self.actions.winfo_children():
             widget.destroy()
 
+    def current_card(self):
+        if 0 <= self.card_index < len(self.pile):
+            return self.pile[self.card_index]
+        return None
+
+    def set_example(self, text: str = "") -> None:
+        self.example.configure(state="normal")
+        self.example.delete("1.0", "end")
+        if text:
+            self.example.insert("1.0", text)
+        self.example.configure(state="disabled")
+
+    def example_selection(self) -> str:
+        try:
+            return self.example.get("sel.first", "sel.last").strip()
+        except tk.TclError:
+            return ""
+
     def show_card(self) -> None:
-        palette = self.app.palette
         self.clear_actions()
         self.back.configure(text="")
-        self.card_tag.configure(fg=palette.green)
+        self.set_example("")
+        self.card_tag.configure(fg=self.app.palette.green)
+        drill = self.app.drill.get()
+        if drill == "Cloze":
+            self.show_cloze()
+        elif drill == "Dictation":
+            self.show_dictation()
+        else:
+            self.show_flashcard()
+
+    def _empty_or_done(self) -> None:
         if not self.pile:
             self.card_tag.configure(text="AI TUTOR AVAILABLE")
-            self.front.configure(text="No starter deck for this language")
-            self.back.configure(text="Use the AI Tutor tab to practice with your model.")
-        elif self.card_index >= len(self.pile):
-            self.card_tag.configure(text="ROUND COMPLETE")
-            self.front.configure(text="You finished this round.")
-            self.back.configure(text="Reviews are saved on this computer. Due cards return to the queue.")
-            self.app.kit.button(self.actions, "Review again", self.reset).pack(anchor="w")
-        else:
-            card = self.pile[self.card_index]
-            self.card_tag.configure(
-                text=f"FLASHCARD  {self.card_index + 1} / {len(self.pile)}   ·   {self.due_count} DUE AT START"
-            )
-            self.front.configure(text=card.front)
-            self.app.kit.button(self.actions, "Reveal translation", self.reveal, True).pack(anchor="w")
+            self.front.configure(text="No cards for this topic")
+            self.back.configure(text="Use the AI Tutor tab, or import cards in Connection.")
+            return
+        self.card_tag.configure(text="ROUND COMPLETE")
+        self.front.configure(text="You finished this round.")
+        self.back.configure(text="Reviews are saved on this computer. Due cards return to the queue.")
+        self.app.kit.button(self.actions, "Review again", self.reset).pack(anchor="w")
+
+    # -- flashcards --------------------------------------------------------
+    def show_flashcard(self) -> None:
+        card = self.current_card()
+        if card is None:
+            self._empty_or_done()
+            return
+        self.card_tag.configure(
+            text=f"FLASHCARD  {self.card_index + 1} / {len(self.pile)}   ·   {self.due_count} DUE AT START"
+        )
+        self.front.configure(text=card.front)
+        self.app.kit.button(self.actions, "Reveal translation", self.reveal, True).pack(anchor="w")
 
     def reveal(self) -> None:
-        card = self.pile[self.card_index]
+        card = self.current_card()
+        if card is None or self.app.drill.get() != "Flashcards":
+            return
         self.back.configure(text=card.back)
+        self.set_example(card.back)
         self.clear_actions()
         for rating in (Rating.AGAIN, Rating.HARD, Rating.GOOD, Rating.EASY):
             self.app.kit.button(
@@ -321,28 +437,119 @@ class PracticeView:
         self.app.kit.button(audio, "Hear it (R)", lambda: self.say(card, slow=False)).pack(side="left")
         self.app.kit.button(audio, "Slow (S)", lambda: self.say(card, slow=True)).pack(side="left", padx=6)
         self.app.kit.button(audio, "Speak it (M)", lambda: self.shadow(card)).pack(side="left")
+        self.app.kit.button(audio, "Look up (L)", lambda: self.app.lookup(card.back)).pack(side="left", padx=(6, 0))
 
     def say(self, card, slow: bool) -> None:
-        self.app.speak(card.back, slow=slow, note_owner=self)
+        self.app.speak(card.back, slow=slow)
 
     def shadow(self, card) -> None:
         self.app.record_and_compare(card.back, on_result=lambda stt, comparison: self.show_comparison(card, stt, comparison))
 
     def show_comparison(self, card, stt, comparison) -> None:
-        text = comparison_text(comparison)
-        if not comparison["matched"] == comparison["total"]:
-            self.note.configure(text=f"{text}. Standard spelling: {card.back}")
-        else:
-            self.note.configure(text=f"{text}. Standard spelling: {card.back}")
+        self.note.configure(text=f"{comparison_text(comparison)}. Standard spelling: {card.back}")
 
     def rate(self, rating: Rating) -> None:
-        if self.card_index >= len(self.pile):
+        card = self.current_card()
+        if card is None:
             return
-        card = self.pile[self.card_index]
         self.app.session.rate(card, rating)
         self.update_progress()
+        self.app.mark_onboarded()
+        self.app.progress_view.refresh()
         self.card_index += 1
         self.show_card()
+
+    # -- cloze and dictation ----------------------------------------------
+    def show_cloze(self) -> None:
+        card = self.current_card()
+        if card is None:
+            self._empty_or_done()
+            return
+        prompt, answer = cloze_prompt(card)
+        expected = accepted_answers(card.back, card.accept) if answer == card.back else [answer]
+        self.drill_state = {"card": card, "answer": answer, "expected": expected, "checked": False}
+        self.card_tag.configure(text=f"CLOZE  {self.card_index + 1} / {len(self.pile)}")
+        self.front.configure(text=prompt)
+        self.back.configure(text="Type the missing part. Enter checks.")
+        entry = ttk.Entry(self.actions, textvariable=self.entry_var, width=34)
+        entry.pack(side="left")
+        entry.bind("<Return>", lambda _: self.check_drill())
+        entry.focus_set()
+        self.app.kit.button(self.actions, "Check", self.check_drill, True).pack(side="left", padx=6)
+
+    def show_dictation(self) -> None:
+        card = self.current_card()
+        if card is None:
+            self._empty_or_done()
+            return
+        self.drill_state = {
+            "card": card,
+            "answer": card.back,
+            "expected": accepted_answers(card.back, card.accept),
+            "checked": False,
+        }
+        self.card_tag.configure(text=f"DICTATION  {self.card_index + 1} / {len(self.pile)}")
+        self.front.configure(text="Listen, then type or say the phrase")
+        self.back.configure(text="Press R to hear it, S for slow, M to speak your answer.")
+        availability = self.app.speech.availability()
+        if not availability.tts:
+            self.note.configure(text=f"No local voice is available, so there is nothing to listen to. {availability.tts_detail}")
+        audio = ttk.Frame(self.study_card, style="Card.TFrame")
+        audio.pack(fill="x", pady=(8, 0))
+        self.app.kit.button(audio, "Hear it (R)", lambda: self.say(card, slow=False)).pack(side="left")
+        self.app.kit.button(audio, "Slow (S)", lambda: self.say(card, slow=True)).pack(side="left", padx=6)
+        self.app.kit.button(audio, "Speak it (M)", lambda: self.speech_answer(card)).pack(side="left")
+        entry = ttk.Entry(self.actions, textvariable=self.entry_var, width=34)
+        entry.pack(side="left")
+        entry.bind("<Return>", lambda _: self.check_drill())
+        entry.focus_set()
+        self.app.kit.button(self.actions, "Check", self.check_drill, True).pack(side="left", padx=6)
+
+    def _confusable(self, language: str) -> set[str]:
+        answers = [
+            card.back
+            for topic in self.app.session.topics(language)
+            for card in self.app.session.cards(language, topic)
+        ]
+        return confusable_answers(answers)
+
+    def check_drill(self, spoken_text: str | None = None) -> None:
+        state = self.drill_state
+        if not state or state["checked"]:
+            return
+        card = state["card"]
+        value = spoken_text if spoken_text is not None else self.entry_var.get()
+        result = check_answer(
+            value,
+            state["expected"],
+            confusable=self._confusable(card.language),
+        )
+        state["checked"] = True
+        self.app.session.rate(card, Rating.GOOD if result["ok"] else Rating.AGAIN)
+        self.update_progress()
+        self.app.mark_onboarded()
+        self.app.progress_view.refresh()
+        if result["ok"]:
+            message = "Correct."
+            if result["accent_only"]:
+                message += f"  Accepted without accents; standard spelling: {card.back}"
+        else:
+            message = f"Not quite. Standard spelling: {card.back}"
+        if spoken_text is not None:
+            comparison = compare_words(card.back, spoken_text)
+            self.note.configure(text=comparison_text(comparison))
+        self.back.configure(text=f"{message}\nYour answer: {value or '(nothing)'}")
+        self.clear_actions()
+        self.app.kit.button(self.actions, "Next card", self.next_drill, True).pack(anchor="w")
+        self.entry_var.set("")
+
+    def next_drill(self) -> None:
+        self.card_index += 1
+        self.drill_state = None
+        self.show_card()
+
+    def speech_answer(self, card) -> None:
+        self.app.record_and_compare(card.back, on_result=lambda stt, comparison: self.check_drill(spoken_text=stt.text))
 
     # -- quiz --------------------------------------------------------------
     def start_quiz(self) -> None:
@@ -408,7 +615,6 @@ class ConnectView:
         self._build()
         self.refresh_speech()
 
-    # -- construction ------------------------------------------------------
     def _build(self) -> None:
         p = self.frame
         kit = self.app.kit
@@ -475,17 +681,17 @@ class ConnectView:
         self.piper_entry = ttk.Entry(speech, textvariable=self.app.piper_model)
         self.kokoro_entry = ttk.Entry(speech, textvariable=self.app.kokoro_voice)
         self.stt_entry = ttk.Entry(speech, textvariable=self.app.stt_model)
-        index = 0
-        for label, widget in (
-            ("TEXT TO SPEECH", self.tts_box),
-            ("PIPER MODEL (.onnx)", self.piper_entry),
-            ("KOKORO VOICE", self.kokoro_entry),
-            ("SPEECH TO TEXT", self.stt_box),
-            ("WHISPER MODEL", self.stt_entry),
+        for index, (label, widget) in enumerate(
+            (
+                ("TEXT TO SPEECH", self.tts_box),
+                ("PIPER MODEL (.onnx)", self.piper_entry),
+                ("KOKORO VOICE", self.kokoro_entry),
+                ("SPEECH TO TEXT", self.stt_box),
+                ("WHISPER MODEL", self.stt_entry),
+            )
         ):
             kit.label(speech, label, 9, palette.muted, weight="bold").grid(row=index, column=0, sticky="w", padx=(0, 12), pady=3)
             widget.grid(row=index, column=1, sticky="ew", pady=3)
-            index += 1
         picker = ttk.Frame(p)
         picker.pack(fill="x", pady=(6, 0))
         kit.button(picker, "Choose Piper model…", self.pick_piper).pack(side="left")
@@ -622,10 +828,12 @@ class ConnectView:
 
     def refresh_speech(self) -> None:
         availability = self.app.speech.availability()
-        lines = [availability.tts_detail if not availability.tts else f"Voice: {availability.tts_engine} is ready.",
-                 availability.playback_detail,
-                 availability.stt_detail if not availability.stt else f"Recognizer: {availability.stt_engine} is ready.",
-                 availability.recorder_detail]
+        lines = [
+            availability.tts_detail if not availability.tts else f"Voice: {availability.tts_engine} is ready.",
+            availability.playback_detail,
+            availability.stt_detail if not availability.stt else f"Recognizer: {availability.stt_engine} is ready.",
+            availability.recorder_detail,
+        ]
         self.speech_status.configure(text="\n".join(line for line in lines if line))
         self.cache_label.configure(text=f"Audio cache: {availability.cache_mb:.1f} MB")
         self.app.tutor.update_speech_note("" if availability.tts else "Speech is unavailable; see Connection.")
@@ -662,4 +870,4 @@ class ConnectView:
         self.test_button.state(["disabled"] if busy else ["!disabled"])
 
 
-__all__ = ["ConnectView", "PracticeView", "TutorView", "SpeechConfig", "SpeechError", "TutorError"]
+__all__ = ["ConnectView", "DRILLS", "PracticeView", "SHORTCUT_HINT", "TutorView", "SpeechConfig", "SpeechError", "TutorError"]

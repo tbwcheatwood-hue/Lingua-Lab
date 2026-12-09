@@ -75,6 +75,35 @@ Pick a language and CEFR level (A1 to C2). **AI tutor** offers conversation, gui
 
 Reviews are scheduled with FSRS when the optional `fsrs` package is installed (the pip install includes it), and with the built-in SM-2 scheduler otherwise. The practice tab names the scheduler in use, so the label always matches what runs.
 
+**Drills:** choose **Flashcards**, **Cloze** or **Dictation** next to the topic.
+
+- **Cloze** shows the target phrase with the last part blanked and asks you to type it. A phrase of one word is asked whole.
+- **Dictation** speaks the phrase (R, or S for slow) and you type it or say it (M).
+
+Both drills normalise whitespace, Unicode and punctuation, accept the alternatives stored with a card, and keep meaning-changing pairs apart: a missing accent is accepted with a note, but not when the deck has both `sí` and `si`. When an answer is accepted without its accents, the standard spelling is shown.
+
+## Keyboard
+
+Shortcuts work only when a text field does not have focus, so typing never triggers them. Every shortcut has a button next to it.
+
+| Key | Action |
+| --- | --- |
+| Space | Reveal the flashcard |
+| 1, 2, 3, 4 | Again, Hard, Good, Easy |
+| R | Replay the phrase or the last tutor reply |
+| S | Replay at 0.75× |
+| M | Start or stop push-to-talk recording |
+| L | Look up the selection, or the current phrase |
+| Esc | Stop speech or recording, cancel a request, return |
+
+## Progress and lookup
+
+The **03 Progress** tab shows due today by local day, the local-day streak, accuracy over the last 30 days as a small chart, and the weakest cards. Language and deck filters narrow every number. Empty states explain what to do first.
+
+Select words in a tutor reply (or in the revealed phrase) and press **L**, or double-click a reply. The lookup window opens beside the lesson, so study continues while it loads. Definitions are labelled **model-generated — check them with a dictionary**, and **Add to Deck** turns a definition into an imported flashcard. Without a model the lookup says so and the lesson stays usable.
+
+On first launch the app opens a Spanish starter lesson and offers local AI setup as a separate step.
+
 ## Connect a model
 
 1. **LM Studio:** make a multilingual chat/instruct model available. In **Developer**, start the local server. Default: `http://127.0.0.1:1234`. [Server guide](https://lmstudio.ai/docs/developer/core/server).
@@ -132,7 +161,7 @@ Export the current deck as JSON, or the progress as JSON or CSV, from **Connecti
 | `core/` | Deck loader, SQLite store, schedulers, study session, legacy import, import/export and jobs |
 | `decks/` | Versioned JSON starter decks with stable card IDs |
 | `engine/` | Provider adapters, prompts and bounded HTTP |
-| `ui/` | Window, views, widgets and shortcuts |
+| `ui/` | Window, views, progress dashboard, dialogs, widgets and shortcuts |
 | `decks/` | Versioned JSON starter decks |
 | `engines.py`, `lessons.py` | Compatibility shims for the v0.1 import paths |
 | `engine/speech.py` | Optional local TTS, playback, recording, transcription and the audio cache |
