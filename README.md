@@ -1,31 +1,38 @@
 # Lingua Lab
 
-A native desktop study app for Linux, Windows, and macOS. It opens in its own window, not a browser. It uses Python 3.10+ and Tcl/Tk. Offline practice needs no model and no extra package.
+A native desktop language study suite for Linux, Windows and macOS. It opens in its own Tk window, not a browser. Offline practice, the reader, the conjugation trainer and the companion server need no model. Local AI, neural speech, subtitles and transcription are optional and named when absent.
 
-**Version 0.2.0** is the five-phase upgrade of v0.1: a package split, versioned JSON decks, SQLite progress with FSRS, CSV/Anki import and backups, a configurable local tutor, optional speech, and faster practice with a progress dashboard.
+**Version 0.3.0** is the nine-phase upgrade of the v0.2 desktop tutor: a package split that keeps the native window, versioned JSON decks, SQLite with FSRS/SM-2, offline dictionaries and frequency badges, a phoneme and waveform layer, hands-free drills, a conjugation trainer, i+1 stories, an immersion reader, subtitle sentence mining, and an opt-in phone companion server.
 
 ## Screenshots
 
-No up-to-date screenshot is checked in. The machine used for this release runs a Wayland session where `ffmpeg -f x11grab` records black frames, the GNOME Shell screenshot API answers `AccessDenied`, and the screenshot portal request was cancelled, so the window could not be captured. The v0.1 `docs/spanish-flashcard.jpg` was removed because it showed the old three-tab UI.
+No up-to-date screenshot is checked in. This machine runs a Wayland session where `ffmpeg -f x11grab` records black frames, the GNOME Shell screenshot API answers `AccessDenied`, and the screenshot portal request was cancelled. The v0.1 `docs/spanish-flashcard.jpg` was removed because it showed the old three-tab window.
 
-To add current screenshots, start the app from a checkout and use your desktop screenshot tool (GNOME Screenshot or Spectacle on Linux, Snipping Tool on Windows, Shift-Cmd-4 on macOS). Useful views: **Offline practice** after **Reveal translation**, **03 Progress** with a few reviews, and **04 Connection** with a provider and the speech settings.
+To capture a current view, run the app from a checkout and use your desktop tool: **07 Reader** with coloured words, **08 Media** with a subtitle list, **05 Conjugation**, or **03 Progress**. See the views in the release notes; all are live Tk views.
 
 ## What you can do
 
-| Mode | How it works | Needs a model? |
+| Area | What it does | Optional dependency |
 | --- | --- | --- |
-| Conversation | Exchange messages at your selected CEFR level. | Yes |
-| Role-play | Practice everyday situations and get an occasional coaching note. | Yes |
-| Correct my writing | Submit a sentence or short paragraph for a rewrite and short explanations in English. | Yes |
-| Flashcards and quick quizzes | Study the built-in English-to-target-language decks and track your best quiz score. | No |
+| Conversation | Chat at your CEFR level; role-play and writing correction use a schema-validated reply. | Local LLM |
+| Offline practice | Flashcards, cloze, dictation, audio and spoken answers on 12 starter languages. | None |
+| Review | FSRS in the pip install, SM-2 fallback; Again, Hard, Good, Easy. | `fsrs` |
+| Lookup | Offline dictionary, frequency badge, grammar, status toggle, Add to Deck. | Dictionary packs |
+| Conjugation | 23 verbs, tense/mood, pronoun and regular/irregular filters. | None |
+| i+1 stories | ~90% known words plus weak cards; a labelled offline passage without a model. | Local LLM |
+| Reader | `.txt`, `.epub`, pasted text, known-word colours, comprehension meter. | None |
+| Media | Local video/audio plus `.srt`/`.vtt`, line loop, clip audio and frame, transcript. | ffmpeg, yt-dlp, Whisper |
+| Speech | Piper/Kokoro/system TTS, faster-whisper STT, phoneme match, waveform and pitch. | `speech` extra |
+| Hands-free | Prompt, energy VAD, reply, verbal feedback, advance. | TTS + STT |
+| Phone review | Dark review page served from the desktop database with a PIN. | `companion` extra |
 
-Spanish (Latin America) is the default. The twelve starter languages work offline.
+Spanish (Latin America) is the default. All twelve starter languages work offline.
 
 ## Install
 
 ### Ubuntu / Debian (recommended)
 
-1. Open the [latest release](https://github.com/tbwcheatwood-hue/Lingua-Lab/releases/latest) and download `lingua-lab_<version>_all.deb` and `SHA256SUMS.txt`.
+1. Download `lingua-lab_<version>_all.deb` and `SHA256SUMS.txt` from the latest release.
 2. Check the file before you install it:
 
    ```bash
@@ -35,19 +42,11 @@ Spanish (Latin America) is the default. The twelve starter languages work offlin
    sudo apt install "$PWD/lingua-lab_*.deb"
    ```
 
-   `dpkg-deb --info` shows the package name, version, and the `python3` and `python3-tk` dependencies. Use the absolute path (`"$PWD/..."`), not a relative name: `apt` resolves a bare filename as a package name, not as a file.
+   Use the absolute path: `apt` resolves a bare filename as a package name. The package depends on `python3` and `python3-tk`. It recommends `ffmpeg`, `espeak-ng`, `python3-fastapi` and `python3-uvicorn`; without them the matching features explain what is missing.
 
-3. Open **Lingua Lab** from your app menu.
+3. Open **Lingua Lab** from the app menu.
 
-Add a desktop shortcut for the current user:
-
-```bash
-lingua-lab-shortcut
-```
-
-The command uses your configured XDG Desktop directory, writes one `Lingua Lab.desktop` file, and changes nothing else. Run it again after an upgrade; it is safe to repeat. It exits with status 2 and a clear message when the app is not installed. When the desktop does not trust the new file, it prints the right-click **Allow Launching** step and the `gio set` command.
-
-To uninstall without removing your progress: `sudo apt remove lingua-lab`.
+`lingua-lab-shortcut` writes one user desktop file and is safe to repeat. It exits with status 2 when the app is not installed. To uninstall without removing progress: `sudo apt remove lingua-lab`.
 
 ### Source install (all platforms)
 
@@ -63,152 +62,221 @@ python3 lingua_lab.py
 - **Windows:** open `Launch-Lingua-Lab.cmd`, or run `py -3 lingua_lab.py`
 - **macOS:** open `Launch-Lingua-Lab.command`, or run `python3 lingua_lab.py`
 
-The launchers change into their own folder first, so they work from a path that contains spaces. On macOS, if extraction lost the executable bit, run `chmod +x Launch-Lingua-Lab.command`.
+The launchers change into their own folder, so spaces in the path are safe. On macOS, run `chmod +x Launch-Lingua-Lab.command` if extraction lost the executable bit.
 
-Optional, for an installed copy with the development tools:
+Install extras for the features you want. The brackets must be quoted in most shells:
 
 ```bash
-python3 -m pip install -e ".[dev]"
-lingua-lab
-python3 -m pytest
+python3 -m pip install -e ".[speech,media,companion,anki,dev]"
 ```
+
+| Extra | Packages | Enables |
+| --- | --- | --- |
+| `core` | `fsrs` | Default: Tk, SQLite, decks, FSRS |
+| `speech` | `faster-whisper`, `piper-tts`, `kokoro`, `soundfile`, `silero-vad` | Local TTS/STT, hands-free VAD |
+| `media` | `yt-dlp`, `ebooklib` (EPUB also works without it) | URL import helper |
+| `companion` | `fastapi`, `uvicorn` | Phone review server |
+| `anki` | `zstandard` | Newer compressed Anki archives |
+| `dev` | `pytest`, `ruff`, `build`, `httpx` | Tests and packaging |
+
+`tts`, `stt` and `ai-speech` stay as narrower aliases. ffmpeg/ffplay and `espeak-ng` are OS packages, not pip packages. Models are never downloaded by the app; setup and licences are in [docs/SETUP.md](docs/SETUP.md).
 
 ## Practice
 
-Pick a language and CEFR level (A1 to C2). **AI tutor** offers conversation, guided role-play, and writing correction. Start with an AI prompt or type your own. Choose **Other language…** to request a language or dialect that is not bundled; the tutor supports it, offline decks do not.
+Pick a language and CEFR level (A1–C2). **01 AI tutor** offers conversation, guided role-play and writing correction. Use **Other language…** for a language that is not bundled; the tutor supports it, offline decks do not.
 
-**Offline practice** has flashcards and multiple-choice quizzes in Spanish (Latin America), French, German, Italian, Brazilian Portuguese, Japanese, Korean, Mandarin (Simplified), Dutch, Swedish, Turkish, and Polish. The two starter topics cover greetings and café phrases. Reviews prioritize due cards. After you reveal a card, choose **Again**, **Hard**, **Good**, or **Easy**; the app schedules the next review from that answer. Use Ctrl+Enter (Command+Enter on macOS) to send a tutor message. You can paste from system dictation; the app does not use a microphone.
+**02 Offline practice** has flashcards and multiple-choice quizzes for Spanish (Latin America), French, German, Italian, Brazilian Portuguese, Japanese, Korean, Mandarin (Simplified), Dutch, Swedish, Turkish and Polish. Reviews prioritise due cards. After **Reveal translation**, choose **Again**, **Hard**, **Good** or **Easy**; the scheduler uses that answer. FSRS runs when `fsrs` is installed, otherwise the built-in SM-2 runs and the tab names the active scheduler.
 
-Reviews are scheduled with FSRS when the optional `fsrs` package is installed (the pip install includes it), and with the built-in SM-2 scheduler otherwise. The practice tab names the scheduler in use, so the label always matches what runs.
+**Drills** next to the topic:
 
-**Drills:** choose **Flashcards**, **Cloze** or **Dictation** next to the topic.
+- **Flashcards** — audio, frequency badge, clickable sentence, lookup.
+- **Cloze** — the last part is blanked; accents are checked, but a missing accent is accepted with a note when it cannot change meaning.
+- **Dictation** — listening prompt; type the answer (or say it with **M**).
+- **Hands-free** — a screen-free loop: prompt, speech detection, your reply, brief spoken feedback, next card. Energy VAD runs without packages; `silero-vad` is an optional confirmation.
 
-- **Cloze** shows the target phrase with the last part blanked and asks you to type it. A phrase of one word is asked whole.
-- **Dictation** speaks the phrase (R, or S for slow) and you type it or say it (M).
+Every answer normalises whitespace, Unicode and punctuation and accepts the alternatives stored on the card. When a missing accent is accepted, the standard spelling is shown.
 
-Both drills normalise whitespace, Unicode and punctuation, accept the alternatives stored with a card, and keep meaning-changing pairs apart: a missing accent is accepted with a note, but not when the deck has both `sí` and `si`. When an answer is accepted without its accents, the standard spelling is shown.
+### Conjugation trainer (**05**)
+
+Type the form for the selected tense or mood, pronoun and verb pattern. **Enter** checks. The filter covers the present, preterite, imperfect and present subjunctive, with 23 common verbs including irregulars. Accents are required, because `hablo`, `hablé` and `hable` are different forms. The score counts correct answers in the current run.
 
 ## Keyboard
 
-Shortcuts work only when a text field does not have focus, so typing never triggers them. Every shortcut has a button next to it.
+Shortcuts work only when a text field does not have focus, so typing never triggers them. Every shortcut has a button.
 
 | Key | Action |
 | --- | --- |
 | Space | Reveal the flashcard |
 | 1, 2, 3, 4 | Again, Hard, Good, Easy |
-| R | Replay the phrase or the last tutor reply |
+| R | Replay the phrase or last tutor reply |
 | S | Replay at 0.75× |
-| M | Start or stop push-to-talk recording |
-| L | Look up the selection, or the current phrase |
+| M | Start or stop push-to-talk |
+| L | Look up the selection or current phrase |
 | Esc | Stop speech or recording, cancel a request, return |
 
-## Progress and lookup
+## Lookup, dictionaries and frequency
 
-The **03 Progress** tab shows due today by local day, the local-day streak, accuracy over the last 30 days as a small chart, and the weakest cards. Language and deck filters narrow every number. Empty states explain what to do first.
+Every word in a revealed card, example sentence, story and reader text can open the lookup: select it and press **L**, or double-click. The lookup window runs beside the lesson and shows:
 
-Select words in a tutor reply (or in the revealed phrase) and press **L**, or double-click a reply. The lookup window opens beside the lesson, so study continues while it loads. Definitions are labelled **model-generated — check them with a dictionary**, and **Add to Deck** turns a definition into an imported flashcard. Without a model the lookup says so and the lesson stays usable.
+- offline definitions, part of speech and grammar notes;
+- a frequency tier — **Top 1k**, **Top 5k**, **Top 10k** or **Rare**;
+- an unknown/learning/known toggle that writes to SQLite;
+- **Add to Deck**, which creates an imported card with the sentence and word.
 
-On first launch the app opens a Spanish starter lesson and offers local AI setup as a separate step.
+Offline packs load from your user data folders. Nothing is downloaded. Supported formats:
+
+- Yomitan/simple JSON word lists (`.json`);
+- StarDict (`.ifo`, `.idx`, `.dict`, optional `.idx.gz`);
+- SQLite term banks with `word`/`definition` tables (`.db`, `.sqlite`);
+- frequency lists as one word per line or a JSON list (`.txt`, `.json`).
+
+Use **04 Connection → Offline dictionary and frequency** to choose folders, reload packs and see every file that loaded or failed. The app starts with an empty index and says so; it never falls back to a hidden online dictionary. Frequency lists are matched by language code and tag the study card, reader words and lookup.
+
+## i+1 stories (**06**)
+
+The story view collects your **known** words and the weakest or most-lapsed cards, picks a few targets, and asks the local model for a short story near 90% known vocabulary plus about 10% targets. The story is rendered as clickable text with **Play**, **Stop** and lookup.
+
+Without a model, **Generate story** builds a labelled offline passage from your own cards — it is not presented as a generated story. No network call is made and the note says so. Story transcripts are not saved to disk.
+
+## Immersion reader (**07**)
+
+**Import file…** accepts `.txt` and `.epub`; **Paste text…** saves an article. EPUB chapters are parsed with the standard library, so `ebooklib` is optional. Each text opens at its saved chapter and line.
+
+- Every token is coloured by its SQLite status: unknown, learning or known.
+- The meter shows known-word comprehension for this text, unique words, and updates when you change a word.
+- Click a word to open the lookup; a status change refreshes the colours.
+- **Refresh highlighting** after reviews; **Delete** removes one text only.
+
+Position is saved as chapter and line in the `texts` table, so a long book resumes where you stopped.
+
+## Media and subtitle mining (**08**)
+
+Open a local video or audio file. Matching `.srt`/`.vtt` is found automatically, or load it with **Load subtitles…**; a second translation track can be merged. Supported media are handled by `ffplay`, so video opens in its own window, not inside the Tk frame.
+
+- Click a line to preview its time, native text, translation and frame.
+- **Play line** seeks to the cue; **Loop line** repeats it; **Stop** ends playback.
+- **Clip to deck** uses `ffmpeg` to cut the cue audio and, for video, one frame. The sentence, translation, audio path and image path are saved to the Imported deck.
+- **Transcribe audio** runs faster-whisper in a background job and replaces the list with time-synced cues. **Save transcript to Reader** adds it as a text you can read with known-word colours.
+- **Import URL…** uses `yt-dlp` when installed. A missing ffmpeg, ffplay, yt-dlp or Whisper is a message, not a crash.
 
 ## Connect a model
 
-1. **LM Studio:** make a multilingual chat/instruct model available. In **Developer**, start the local server. Default: `http://127.0.0.1:1234`. [Server guide](https://lmstudio.ai/docs/developer/core/server).
-2. **Ollama:** install a local chat model and start the app, or run `ollama serve`. Default: `http://127.0.0.1:11434`. [API guide](https://docs.ollama.com/api/chat).
-3. **OpenAI-compatible:** any local server with `/v1/models` and `/v1/chat/completions`, for example llama.cpp. Default: `http://127.0.0.1:8080`. The token field is optional.
-4. In Lingua Lab, open **Connection**, pick the provider, click **Refresh models**, and choose a model. If the list is unavailable but you know the exact model ID, enter it manually. **Test connection** reports the server and the selected model separately: reachable, model missing, or model answered.
+1. **LM Studio:** load a multilingual chat model, start the local server (default `http://127.0.0.1:1234`).
+2. **Ollama:** `ollama serve` with a chat model (default `http://127.0.0.1:11434`).
+3. **OpenAI-compatible:** any local server with `/v1/models` and `/v1/chat/completions` (for example llama.cpp on `http://127.0.0.1:8080`). The token is optional and stays in memory.
+4. In **04 Connection**, choose the provider, **Refresh models**, pick a model, then **Test connection**. It reports server reachability and model selection separately. A model ID can be typed when discovery is unavailable.
 
-Role-play and writing correction ask for a JSON schema (`response_format` for OpenAI-style servers, `format` for Ollama) and validate the reply. A model that ignores the schema still produces a readable plain-text answer. Role-play covers a café, travel, casual chat, hotels, directions, introductions and markets.
+Role-play, correction, stories and lookup ask for a JSON schema and validate the reply; plain text still displays. Cloud model tags are rejected. The app has no telemetry and logs no transcripts. Tokens and transcripts are never written to disk.
 
-Private LAN addresses are also supported. Only use a server you trust; it receives your tutor prompts. The app has no telemetry and rejects recognizable cloud model tags. For a server token, prefer localhost or HTTPS; tokens stay in memory only. Tutor transcripts disappear when the window closes.
+## Speech and pronunciation
 
-## Speech (optional)
+Piper, Kokoro or a system `espeak-ng` voice provides local TTS with 1.0×/0.75× playback and a bounded disk cache. faster-whisper or whisper.cpp provides local STT. Select engines, model paths and the input device in **04 Connection → Speech**. The app never uploads audio.
 
-Local text-to-speech via **Piper**, **Kokoro** or a system voice (`espeak-ng`), with normal and 0.75× playback, and local speech recognition via **faster-whisper** or **whisper.cpp**. Install one with `python3 -m pip install -e ".[ai-speech]"` and choose the engine in **Connection → Speech**. The app never downloads a model and never sends audio anywhere.
+- **Hear it** / **Replay** (R), **Slow** (S), **Speak it** (M).
+- The comparison shows the recognizer's text and the words that differ. That is a transcription match, not a pronunciation grade.
+- **Phoneme details** compares the `espeak-ng --ipa` phonemes of the reference and your speech and reports which phonemes matched, with a word-diff fallback when espeak-ng is absent.
+- **Waveform / pitch** draws the reference and your recording with pitch overlay, for shadowing.
+- **Clear audio cache** removes generated files. Missing engines are named in the Speech lines.
 
-Use **Hear it** / **Replay reply** (R), **Slow** (S) and **Speak it** (M) on a revealed flashcard or a tutor reply. A red recording indicator shows while the microphone is open, the raw audio is deleted after transcription, and the window shows what the recognizer heard with the words that differ. That is a transcription match, not a pronunciation score. Generated audio is cached with a size limit and a **Clear audio cache** button. Missing engines are named in the Speech lines, not hidden.
+## Companion server (optional)
 
-Model setup, licenses (Piper GPL-3.0, espeak-ng GPL-3.0, Kokoro Apache-2.0, faster-whisper and whisper.cpp MIT, and the terms of each voice or model file) and troubleshooting are in [docs/SETUP.md](docs/SETUP.md).
+The phone page lets you review due cards while the desktop stays open. In **04 Connection → Companion server**:
+
+1. Enter a host and port. `127.0.0.1` is loopback only; use your LAN or Tailscale IP (or `0.0.0.0`) to reach it from another device.
+2. Click **Generate** for a 6-digit PIN, or type one of at least 4 characters. The PIN is kept in memory, not written to the database.
+3. Click **Start server**. The app prints `http://host:port/`; open it on the phone, enter the PIN and review.
+
+The server has no index page assets and no CDN: mobile HTML, CSS and JavaScript are inline. Requests go to `/api/status`, `/api/due`, `/api/review` and `/api/audio/<id>` and require `Authorization: Bearer <PIN>` or `?token=<PIN>` for audio. Ratings write to the same SQLite database with WAL and a busy timeout, so the phone and desktop can take turns safely. Press **Stop** to end the thread; closing the window does that too.
+
+There is no HTTPS. Use it only on a trusted network or over Tailscale. The PIN protects the API but the traffic is plain HTTP; the server never exposes the backup, settings or files outside the media folder. The desktop package recommends FastAPI and uvicorn; without them, the start action explains the install and the rest of the app keeps working.
 
 ## Data
 
-Study data is a SQLite database in your user data folder:
+Study data is SQLite in your user data folder:
 
 - Linux: `~/.local/share/LinguaLab/lingua_lab.db`
 - macOS: `~/Library/Application Support/LinguaLab/lingua_lab.db`
 - Windows: `%LOCALAPPDATA%\LinguaLab\lingua_lab.db`
 
-The database holds card state, every review event, quiz scores, streaks and settings. Each review writes the event and the new card state in one transaction. Schema migrations are transactional and recorded, so starting the app twice is safe.
+The database holds card state, review events with scheduler version and source, quiz scores, streaks, settings, known-word status, imported texts and media records. Reviews write the event and the new state in one transaction. Schema version 2 adds `word_status`, `texts`, `media` and audio/image paths on imported cards; the v1 migration runs on startup.
 
-**Upgrading from v0.1:** the first start imports `LinguaLab/progress.json` automatically. Card schedules, best quiz scores, preferences, provider settings and counters are kept. A copy of the original file is written to `LinguaLab/backups/`, and the original is left in place. No review history or streak is invented from the old totals, so a fresh import shows no past reviews.
+- Dictionary packs: `dictionaries/` under the same data folder (or choose another folder).
+- Frequency lists: `frequency/`.
+- Cached audio and media: `media/` (generated audio is bounded and can be cleared).
+- Backups: **04 Connection → Your data** writes a SHA-256-checked zip; restore verifies it and keeps a pre-restore copy.
 
-**Backup and restore** are in **Connection → Your data**. A backup is a zip with a consistent database copy and a SHA-256 manifest. Restore checks the manifest and the database integrity first, then keeps a `lingua_lab.pre-restore-<stamp>.db` copy of the current data. Backups never contain tokens or chat transcripts.
+**Upgrading from v0.1:** the first start imports `progress.json`, keeps the original, and writes a backup. Schedules, scores and preferences are kept; no review history is invented.
 
 ## Import and export
 
-**Import cards** accepts CSV and Anki `.apkg` files. Every import shows a preview first, with the valid, duplicate and invalid rows counted and listed. For CSV you choose the front and back columns and re-read the file. Choose **Skip duplicates** or **Merge** (update the stored copy); the accepted rows are written in one transaction. Imported cards appear as a topic named **Imported** (or the topic you type).
+**Import cards** accepts CSV with column mapping and Anki `.apkg`, with a preview that counts valid, duplicate and invalid rows. Choose **Skip duplicates** or **Merge**; accepted rows commit in one transaction. Anki archives are read without extraction, with capped counts and paths, and HTML is reduced to text. Newer zstd archives need `.[anki]`.
 
-Anki archives are read without extracting them: paths are checked, archive and note counts are capped, and card HTML is reduced to plain text. Card templates and scripts never run. Older `collection.anki2` archives and zstd-compressed `collection.anki21` archives are supported; the second kind needs the optional `zstandard` package (`python3 -m pip install .[anki]`), and the app says so if it is missing. Anki maps the first field to the front and the second field to the back.
-
-Export the current deck as JSON, or the progress as JSON or CSV, from **Connection → Your data**. JSON deck exports use the same versioned format as the starter decks, so they can be kept as a deck of your own.
+Export the current deck as versioned JSON, or progress as JSON/CSV, from **Connection → Your data**. JSON decks use the same format as `decks/*.json`.
 
 ## Troubleshooting
 
-- **No models listed:** Check that the provider's server is running, the port matches, and a chat model is available. Use the correct provider in Connection.
-- **A model is listed but doesn't reply:** Try a chat/instruct model rather than an embeddings model. A slower first reply is normal while the model loads.
-- **Windows or macOS won't open the app:** Run `python -m tkinter` (or `python3 -m tkinter` on macOS) to check that your interpreter has Tk.
-- **Some characters appear as boxes:** Install a font for the target writing system, then restart the app.
-- **The desktop shortcut does nothing:** Run `lingua-lab-shortcut` again and read its message. A shortcut that is not trusted must be allowed from the right-click menu.
+- **No offline definitions:** confirm the pack folder in Connection and click **Reload packs**. An empty index is shown as empty; there is no online lookup fallback.
+- **No models listed:** start the provider server, check the port and that a chat model is loaded.
+- **A model is listed but silent:** use a chat/instruct model, not an embedding model; the first load is slow.
+- **No audio or phoneme details:** install `espeak-ng` for phonemes, ffmpeg/ffplay for media, and the `speech` extra for TTS/STT. The UI names each missing tool.
+- **Phone page cannot connect:** use the desktop's LAN address, not `127.0.0.1`, allow the port through the local firewall, and check that both devices are on the same trusted network.
+- **Boxes instead of characters:** install a font for the writing system and restart.
+- **Shortcut does nothing:** run `lingua-lab-shortcut` again; allow launching from the right-click menu if the desktop asks.
 
 ## File guide
 
 | Path | Purpose |
 | --- | --- |
-| `lingua_lab.py` | Thin entry point: imports the window and starts it |
-| `core/` | Deck loader, SQLite store, schedulers, study session, legacy import, import/export and jobs |
-| `decks/` | Versioned JSON starter decks with stable card IDs |
-| `engine/` | Provider adapters, prompts and bounded HTTP |
-| `ui/` | Window, views, progress dashboard, dialogs, widgets and shortcuts |
+| `lingua_lab.py` | Thin entry point |
+| `core/` | Decks and JSON loader, SQLite schema/migrations, FSRS/SM-2, study session, dictionary, frequency, conjugation, reader import, exchange, backups, legacy import |
+| `decks/` | Versioned starter decks with stable card IDs |
+| `engine/` | Provider adapters, prompts, speech, phoneme scorer, VAD, story builder, media/subtitles, bounded HTTP |
+| `ui/` | Window and tabs, study views, lookup, waveform view, hands-free dialog, conjugation, stories, reader, media, progress, shortcuts |
+| `server/` | `api.py` without a web framework (auth, due cards, review, audio, stats) and `app.py` (FastAPI routes, mobile HTML, uvicorn thread) |
 | `engines.py`, `lessons.py` | Compatibility shims for the v0.1 import paths |
-| `engine/speech.py` | Optional local TTS, playback, recording, transcription and the audio cache |
-| `docs/SETUP.md` | Provider, speech, data and troubleshooting guide |
-| `tests/` | pytest suite for scheduling, storage, migration, imports, backups, providers, speech and the window |
-| `test_lingua.py` | Compatibility checks for the v0.1 import paths, both API protocols and the native window |
-| `packaging/` | Debian builder, desktop entry, icon and shortcut command |
-| `packaging/verify-deb.sh` | Verifies a built `.deb` from a throwaway root |
-| `.github/workflows/ci.yml` | Linux, Windows and macOS test matrix, plus a Debian package job |
-| `.github/workflows/release.yml` | Tag-triggered test, build, verify and release upload |
+| `tests/` | pytest suite for scheduling, storage, decks, dictionaries, frequency, conjugation, stories, speech, pronunciation, VAD, reader, media, server and the window |
+| `test_lingua.py` | Compatibility checks for v0.1 imports, both API protocols and the native window |
+| `packaging/` | Debian builder, desktop entry, icon, shortcut and verifier |
+| `.github/workflows/ci.yml` | Linux, Windows and macOS test matrix plus a Debian package job |
+| `.github/workflows/release.yml` | Tag-triggered tests, build, verify and upload |
 
 ## Test and build
 
 ```bash
-python3 -m pytest              # or: python3 -m unittest -v test_lingua
-sh packaging/build-deb.sh      # writes dist/lingua-lab_<version>_all.deb
+python3 -m pytest
+sh packaging/build-deb.sh
 sh packaging/verify-deb.sh dist/lingua-lab_*_all.deb
 ```
 
-The window tests run when a display is available. CI sets `LINGUA_GUI_TEST=1` on Windows and macOS and uses `xvfb-run` on Linux.
+Window tests need a display; CI uses `xvfb-run` on Linux and `LINGUA_GUI_TEST=1` on Windows and macOS.
 
 ### Results for this release
 
-Verified on the build machine (Linux, Python 3.14.4, Tk 8.6, real `DISPLAY=:0`):
+Verified on the build machine (Linux, Python 3.14.4, Tk 8.6, Wayland session with `DISPLAY=:0`):
 
-- `python -m pytest` — **90 passed, 1 skipped** in 6.9 s. The skip is the deliberate “fsrs is not installed” case; `fsrs` 6.3.4 is installed here, so the SM-2 fallback for that path is covered by the Debian build instead.
-- Window smoke: first-run banner, Space reveal, 1–4 rating, cloze, dictation with standard spelling, progress filters, lookup without a model, import preview/commit, clean close.
-- `sh packaging/build-deb.sh` then `sh packaging/verify-deb.sh` — OK: 12 decks and 144 cards inside the package, launcher from a path with spaces, shortcut installed/idempotent/removed/exit 2 when the app is missing, window opens with Spanish and reveals a card.
-- No push was made, so the CI matrix has **not run**. `.github/workflows/ci.yml` is ready for Linux, Windows and macOS on Python 3.10, 3.11 and 3.12, plus a Debian job that builds and verifies the package under `xvfb-run`.
+- **`python -m pytest` — 154 passed, 1 skipped** in 28.7 s. The skip is the deliberate “fsrs is installed” case in `tests/test_scheduler.py`; the SM-2 fallback path is covered by the Debian package, which does not install fsrs.
+- New coverage: FSRS/SM-2 ratings and lapses, schema v2 migration and WAL, known-word tracking, dictionary packs (JSON, StarDict, SQLite), frequency tiers, conjugation checking, the offline story fallback, phoneme scoring and VAD fallbacks, reader import/comprehension/position, subtitle parsing, ffmpeg clip and frame, companion auth/due/review/audio and HTTP errors, and window workflows for lookup, reader, conjugation, stories, media and server controls.
+- **Core-only boot:** in a fresh venv with none of `fsrs`, `fastapi`, `uvicorn`, `faster_whisper`, Piper or Kokoro installed, `server.api` and `server.app` imported, the window opened with Spanish, showed the SM-2 label, listed all eight tabs, and closed cleanly. The companion test module uses `importorskip`, so it skips itself when FastAPI is absent.
+- **Real companion server:** started uvicorn on an ephemeral loopback port, fetched three due cards and the mobile page with a PIN, refused a request without one, and stopped the thread. The page has no external CDN.
+- **`packaging/build-deb.sh` and `verify-deb.sh` — OK**: `lingua-lab_0.3.0_all.deb`, 12 decks and 144 cards, launch from a path with spaces, shortcut install/idempotence/removal, and a window that opens Spanish and reveals a card.
 
 Not verified here, and not claimed as passing:
 
-- Windows and macOS launchers and native windows. They are included and run from their own folder, but this machine cannot run them.
-- Real LM Studio, Ollama or llama.cpp model replies. Providers are tested against local fake servers for both protocols, model discovery, token headers, cloud-tag rejection and invalid replies.
-- Real audio: Piper, Kokoro, espeak-ng, faster-whisper and whisper.cpp are absent, and no microphone or speaker was used. All speech paths are tested with mocked processes for missing, slow, cancelled and failing engines, playback and recording.
+- Windows and macOS launchers and windows. They are included but this machine cannot run them.
+- The GitHub CI matrix and tag release. No push was made.
+- Real LM Studio, Ollama or llama.cpp replies; providers are tested against local fake servers.
+- Real Piper, Kokoro, whisper.cpp or silero-vad audio, and no microphone or speaker was used. Speech, VAD and phoneme paths are tested with mocked or absent engines; `ffmpeg` clip and frame generation ran for real.
+- Real EPUB files beyond the generated test fixtures, and no subtitle/media file from the wild.
 - Screenshots, as explained above.
 
-## What shipped in 0.2.0
+## What shipped in 0.3.0
 
-- **Structure:** thin `lingua_lab.py`; `core/` for decks, SQLite, scheduling, study, legacy import, exchange and jobs; `engine/` for providers, prompts, schema, speech and HTTP; `ui/` for the window, views, dialogs and shortcuts. `engines.py` and `lessons.py` stay as shims. `pyproject.toml` with `dev`, `anki`, `tts`, `stt` and `ai-speech` extras. Versioned JSON decks with stable IDs. Debian builder, tag-release workflow, idempotent desktop shortcut.
-- **Data:** SQLite in the user data folder, transactional migrations, review events with card state, FSRS (SM-2 fallback labelled), v0.1 import with backup and no invented history, CSV/Anki import with preview and merge/skip, JSON/CSV export, checksummed backup and restore.
-- **Tutor and speech:** LM Studio, Ollama and any OpenAI-compatible local server, model discovery, two-step connection test, LAN/loopback-only addresses, schema-validated role-play, writing corrections and lookup with plain-text fallback; optional Piper/Kokoro/system TTS with cache, 0.75× and clear-cache, optional faster-whisper/whisper.cpp with push-to-talk and word comparison.
-- **Practice:** focus-aware shortcuts with buttons for each, cloze and dictation drills, accent-aware answer checking, non-blocking lookup with Add to Deck, progress dashboard with local-day due counts, streak, accuracy chart and weakest cards, and an offline Spanish first run.
+- **Optional extras and packaging:** `core`, `speech`, `media`, `companion`, `dev` (plus legacy aliases), a `server` package in the Debian build, recommended ffmpeg/espeak/FastAPI packages, and a CI install that includes the companion tools.
+- **Data:** schema v2 with WAL, known-word status, texts and media, audio/image on imported cards, and a shared connection safe across the window and server threads.
+- **Offline vocabulary:** JSON/StarDict/SQLite dictionaries, frequency tiers, clickable words with status and Add to Deck, dashboard known-word count and **Review weakest**.
+- **Speech quality:** `espeak-ng` phoneme comparison with word fallback, waveform and pitch overlay, silero-vad optional over an energy fallback, and a hands-free loop that never blocks the window.
+- **Study:** conjugation trainer with tense/mood/pronoun/pattern filters and 23 verbs, i+1 stories with a labelled offline fallback, and keyboard-first review.
+- **Immersion:** `.txt`/`.epub`/paste reader with chapter/line persistence, tri-state colours and a comprehension meter; subtitle player with translation track, loop, ffmpeg clips, frame extraction, yt-dlp URL import and Whisper transcripts.
+- **Companion:** PIN-protected FastAPI endpoints, inline dark mobile page, card audio, WAL-safe review writes, host/port/PIN controls and an explicit LAN warning.
 
-New settings include: provider (kind, address, model, in-memory token), scheduler preference, CEFR level, scenario, topic, drill, coaching-note toggle, speech engine and model paths, input device, cache limit, and the onboarding flag. Tokens and transcripts are never written to disk.
+New settings include the dictionary and frequency folders, companion host and port, and the existing provider, scheduler, level, speech, cache and onboarding values. The PIN and chat transcripts stay in memory.

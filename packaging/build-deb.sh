@@ -38,7 +38,7 @@ Section: education
 Priority: optional
 Maintainer: Lingua Lab <lingua-lab@users.noreply.github.com>
 Depends: python3 (>= 3.10), python3-tk
-Recommends: xdg-user-dirs
+Recommends: xdg-user-dirs, ffmpeg, espeak-ng, python3-fastapi, python3-uvicorn
 Description: native desktop language tutor and offline practice
  Practice languages with local LM Studio or Ollama models, or use built-in
  starter flashcards and quizzes without a model. No browser required.
