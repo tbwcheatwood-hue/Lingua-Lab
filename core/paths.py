@@ -49,6 +49,24 @@ def user_cache_dir() -> Path:
     return base / APP_NAME
 
 
+def dictionaries_dir() -> Path:
+    """Offline dictionary packs: Yomitan/Wiktionary JSON, StarDict or SQLite."""
+    override = os.environ.get("LINGUA_LAB_DICTIONARIES")
+    return Path(override).expanduser() if override else user_data_dir() / "dictionaries"
+
+
+def frequency_dir() -> Path:
+    """Word frequency lists, one per language."""
+    override = os.environ.get("LINGUA_LAB_FREQUENCY")
+    return Path(override).expanduser() if override else user_data_dir() / "frequency"
+
+
+def media_dir() -> Path:
+    """Audio and frame clips extracted from local media."""
+    override = os.environ.get("LINGUA_LAB_MEDIA")
+    return Path(override).expanduser() if override else user_data_dir() / "media"
+
+
 def legacy_profile_path() -> Path:
     """The v0.1 progress file."""
     return user_data_dir() / "progress.json"

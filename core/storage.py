@@ -15,7 +15,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+WORD_STATUSES = ("unknown", "learning", "known")
 
 BASE_SCHEMA = [
     """
@@ -111,6 +112,45 @@ BASE_SCHEMA = [
 
 MIGRATIONS: list[tuple[int, str, list[str]]] = [
     (1, "initial schema", BASE_SCHEMA),
+    (
+        2,
+        "known words, reading texts and media clips",
+        [
+            "ALTER TABLE imported_cards ADD COLUMN audio TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE imported_cards ADD COLUMN image TEXT NOT NULL DEFAULT ''",
+            """
+            CREATE TABLE word_status (
+                language TEXT NOT NULL,
+                word TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'unknown',
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (language, word)
+            )
+            """,
+            "CREATE INDEX word_status_status ON word_status (language, status)",
+            """
+            CREATE TABLE texts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'text',
+                content TEXT NOT NULL,
+                position INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE media (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                path TEXT NOT NULL,
+                title TEXT NOT NULL,
+                subtitle_path TEXT NOT NULL DEFAULT '',
+                position INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL
+            )
+            """,
+        ],
+    ),
 ]
 
 # Keys that must never be written to a backup or an export.
@@ -148,6 +188,11 @@ class Storage:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(self.path), isolation_level=None, timeout=10)
         self.conn.row_factory = sqlite3.Row
+        if str(self.path) != ":memory:":
+            # WAL lets the optional companion server read while the desktop
+            # window writes, without a locked window.
+            self.conn.execute("PRAGMA journal_mode = WAL")
+            self.conn.execute("PRAGMA synchronous = NORMAL")
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.migrate()
 
@@ -315,6 +360,98 @@ class Storage:
     def review_count(self) -> int:
         return self.conn.execute("SELECT COUNT(*) FROM review_events").fetchone()[0]
 
+    # -- known words -------------------------------------------------------
+    def set_word_status(self, language: str, word: str, status: str) -> str:
+        """Set a word to unknown, learning or known and return the stored value."""
+        word = _word_key(word)
+        if not word:
+            raise ValueError("a word is required")
+        if status not in WORD_STATUSES:
+            raise ValueError(f"status must be one of {', '.join(WORD_STATUSES)}")
+        with self.transaction() as cur:
+            cur.execute(
+                "INSERT INTO word_status (language, word, status, updated_at) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(language, word) DO UPDATE SET status = excluded.status,"
+                " updated_at = excluded.updated_at",
+                (language, word, status, int(self.clock())),
+            )
+        return status
+
+    def word_status(self, language: str, word: str) -> str:
+        row = self.conn.execute(
+            "SELECT status FROM word_status WHERE language = ? AND word = ?", (language, _word_key(word))
+        ).fetchone()
+        return row["status"] if row else "unknown"
+
+    def word_statuses(self, language: str) -> dict[str, str]:
+        rows = self.conn.execute("SELECT word, status FROM word_status WHERE language = ?", (language,))
+        return {row["word"]: row["status"] for row in rows}
+
+    def known_count(self, language: str | None = None) -> int:
+        sql = "SELECT COUNT(*) FROM word_status WHERE status = 'known'"
+        args: tuple = ()
+        if language:
+            sql += " AND language = ?"
+            args = (language,)
+        return self.conn.execute(sql, args).fetchone()[0]
+
+    def weakest_word_ids(self, language: str | None = None, limit: int = 10) -> list[str]:
+        """Words marked learning first, then unknown words, for i+1 stories."""
+        sql = "SELECT word FROM word_status"
+        args: list = []
+        if language:
+            sql += " WHERE language = ?"
+            args.append(language)
+        sql += " ORDER BY CASE status WHEN 'learning' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END, word LIMIT ?"
+        args.append(limit)
+        return [row["word"] for row in self.conn.execute(sql, args)]
+
+    # -- reader texts and media -------------------------------------------
+    def add_text(self, title: str, content: str, kind: str = "text", position: int = 0) -> int:
+        title = " ".join((title or "Untitled").split())[:120]
+        now = int(self.clock())
+        with self.transaction() as cur:
+            cur.execute(
+                "INSERT INTO texts (title, kind, content, position, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (title, kind, content, int(position), now, now),
+            )
+            return cur.lastrowid
+
+    def texts(self) -> list[dict]:
+        return [dict(row) for row in self.conn.execute("SELECT * FROM texts ORDER BY updated_at DESC, id DESC")]
+
+    def text(self, text_id: int) -> dict | None:
+        row = self.conn.execute("SELECT * FROM texts WHERE id = ?", (int(text_id),)).fetchone()
+        return dict(row) if row else None
+
+    def set_text_position(self, text_id: int, position: int) -> None:
+        with self.transaction() as cur:
+            cur.execute(
+                "UPDATE texts SET position = ?, updated_at = ? WHERE id = ?",
+                (max(0, int(position)), int(self.clock()), int(text_id)),
+            )
+
+    def delete_text(self, text_id: int) -> None:
+        with self.transaction() as cur:
+            cur.execute("DELETE FROM texts WHERE id = ?", (int(text_id),))
+
+    def add_media(self, path: str, title: str, subtitle_path: str = "") -> int:
+        now = int(self.clock())
+        with self.transaction() as cur:
+            cur.execute(
+                "INSERT INTO media (path, title, subtitle_path, created_at) VALUES (?, ?, ?, ?)",
+                (str(path), title[:200], str(subtitle_path), now),
+            )
+            return cur.lastrowid
+
+    def media_files(self) -> list[dict]:
+        return [dict(row) for row in self.conn.execute("SELECT * FROM media ORDER BY created_at DESC, id DESC")]
+
+    def set_media_position(self, media_id: int, position: int) -> None:
+        with self.transaction() as cur:
+            cur.execute("UPDATE media SET position = ? WHERE id = ?", (max(0, int(position)), int(media_id)))
+
     # -- quiz --------------------------------------------------------------
     def record_quiz(self, language: str, topic: str, score: int, total: int) -> int:
         now = int(self.clock())
@@ -378,8 +515,8 @@ class Storage:
                         skipped += 1
                         continue
                     cur.execute(
-                        "UPDATE imported_cards SET front = ?, back = ?, accept = ?, tags = ?, topic = ?, deck_id = ?"
-                        " WHERE card_id = ?",
+                        "UPDATE imported_cards SET front = ?, back = ?, accept = ?, tags = ?, topic = ?, deck_id = ?,"
+                        " audio = ?, image = ? WHERE card_id = ?",
                         (
                             card["front"],
                             card["back"],
@@ -387,14 +524,16 @@ class Storage:
                             json.dumps(card.get("tags", []), ensure_ascii=False),
                             topic,
                             deck_id,
+                            str(card.get("audio", "")),
+                            str(card.get("image", "")),
                             card["id"],
                         ),
                     )
                     skipped += 1
                     continue
                 cur.execute(
-                    "INSERT INTO imported_cards (card_id, deck_id, language, topic, front, back, accept, tags, source, created_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO imported_cards (card_id, deck_id, language, topic, front, back, accept, tags, source,"
+                    " audio, image, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         card["id"],
                         deck_id,
@@ -405,6 +544,8 @@ class Storage:
                         json.dumps(card.get("accept", []), ensure_ascii=False),
                         json.dumps(card.get("tags", []), ensure_ascii=False),
                         source,
+                        str(card.get("audio", "")),
+                        str(card.get("image", "")),
                         now,
                     ),
                 )
@@ -643,6 +784,11 @@ def _upsert_state(cur: sqlite3.Cursor, card_id: str, deck_id: str, language: str
             now,
         ),
     )
+
+
+def _word_key(word: str) -> str:
+    """Case-folded, single-spaced form used as the word status key."""
+    return " ".join((word or "").split()).casefold().strip(".,;:!?¡¿\"'«»“”")
 
 
 def _state_row(row: sqlite3.Row) -> dict:

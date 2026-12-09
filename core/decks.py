@@ -55,6 +55,8 @@ class Card:
     language: str = ""
     note: str = ""
     imported: bool = False
+    audio: str = ""
+    image: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -67,6 +69,8 @@ class Card:
             "deck_id": self.deck_id,
             "topic_id": self.topic_id,
             "language": self.language,
+            "audio": self.audio,
+            "image": self.image,
         }
 
 

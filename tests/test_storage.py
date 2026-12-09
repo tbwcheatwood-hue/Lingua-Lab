@@ -9,6 +9,7 @@ from core.scheduler import DAY
 from core.storage import (
     BASE_SCHEMA,
     MIGRATIONS,
+    SCHEMA_VERSION,
     MigrationError,
     Storage,
     is_secret_key,
@@ -22,12 +23,13 @@ def test_database_is_created_with_the_current_schema(tmp_path):
     database = Storage(tmp_path / "new.db")
     try:
         assert database.path.exists()
-        assert [item["version"] for item in database.schema_versions()] == [1]
+        assert [item["version"] for item in database.schema_versions()] == [version for version, _, _ in MIGRATIONS]
         assert database.integrity_check()
         with sqlite3.connect(database.path) as raw:
             tables = {row[0] for row in raw.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        assert {"card_state", "review_events", "quiz_scores", "settings", "imported_cards"} <= tables
-        assert database.conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert {"card_state", "review_events", "quiz_scores", "settings", "imported_cards", "word_status", "texts", "media"} <= tables
+        assert database.conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert database.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     finally:
         database.close()
 
@@ -128,6 +130,35 @@ def test_streak_counts_yesterday_when_today_has_no_review(store, clock):
         reviewed_at=yesterday, scheduler="SM-2", before=None, after={"due": NOW, "interval": 1},
     )
     assert store.streak(today=local_day(NOW)) == 1
+
+
+def test_word_status_round_trip_and_counts(store):
+    assert store.word_status("Spanish (Latin America)", "Café") == "unknown"
+    assert store.set_word_status("Spanish (Latin America)", "Café", "known") == "known"
+    assert store.word_status("Spanish (Latin America)", "café") == "known"
+    assert store.set_word_status("Spanish (Latin America)", "café", "learning") == "learning"
+    assert store.known_count() == 0
+    store.set_word_status("Spanish (Latin America)", "hola", "known")
+    assert store.known_count("Spanish (Latin America)") == 1
+    assert store.known_count("German") == 0
+    assert store.weakest_word_ids("Spanish (Latin America)", limit=2) == ["café", "hola"]
+    with pytest.raises(ValueError):
+        store.set_word_status("Spanish (Latin America)", "hola", "mastered")
+    with pytest.raises(ValueError):
+        store.set_word_status("Spanish (Latin America)", "  ", "known")
+
+
+def test_reader_texts_and_media_positions(store):
+    text_id = store.add_text("Café story", "Hola, quiero un café.", kind="text")
+    assert store.text(text_id)["title"] == "Café story"
+    store.set_text_position(text_id, 12)
+    assert store.text(text_id)["position"] == 12
+    assert [item["id"] for item in store.texts()] == [text_id]
+    store.delete_text(text_id)
+    assert store.texts() == []
+    media_id = store.add_media("/tmp/clip.mp4", "Clip", "/tmp/clip.srt")
+    store.set_media_position(media_id, 3)
+    assert store.media_files()[0]["position"] == 3
 
 
 def test_snapshot_is_a_consistent_copy(tmp_path, store, clock):

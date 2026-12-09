@@ -44,6 +44,8 @@ class StudySession:
                     topic_id=topic,
                     language=language,
                     imported=True,
+                    audio=item.get("audio") or "",
+                    image=item.get("image") or "",
                 )
             )
         return cards
