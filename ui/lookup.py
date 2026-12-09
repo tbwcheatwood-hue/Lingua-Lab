@@ -172,6 +172,8 @@ class LookupDialog(tk.Toplevel):
         self.flag.configure(text="Model-generated definition. Check it with a dictionary.", fg=self.app.palette.muted)
 
         def done(reply, error):
+            if not self.winfo_exists():
+                return
             if error:
                 self.set_result(error)
                 return

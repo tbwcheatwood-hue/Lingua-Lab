@@ -15,6 +15,7 @@ from pathlib import Path
 MEDIA_SUFFIXES = (".mp4", ".mkv", ".webm", ".mov", ".avi", ".mp3", ".wav", ".m4a", ".ogg", ".flac")
 SUBTITLE_SUFFIXES = (".srt", ".vtt")
 MAX_SUBTITLE_BYTES = 20 * 1024 * 1024
+SUBTITLE_ENCODINGS = ("utf-8-sig", "cp932", "shift_jis", "euc-jp", "gb18030", "big5", "euc-kr")
 TIMING = re.compile(
     r"(?P<start>\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})\s*-->\s*(?P<end>\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})"
 )
@@ -92,16 +93,31 @@ def parse_subtitles(text: str) -> list[Cue]:
     return cues
 
 
+def _decode_subtitles(data: bytes) -> str:
+    text = ""
+    for encoding in SUBTITLE_ENCODINGS:
+        try:
+            text = data.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        text = data.decode("cp1252", errors="replace")
+    # CP1252 replaces undecodable bytes with U+FFFD. A few are harmless; a
+    # large share means the file is binary or uses an unsupported encoding.
+    bad = text.count("\ufffd")
+    if bad and bad > max(1, len(text) // 100):
+        raise MediaError("The subtitle file is not valid text in a supported encoding.")
+    return text
+
+
 def load_subtitles(path: Path | str) -> list[Cue]:
     path = Path(path)
     if not path.is_file():
         raise MediaError(f"No subtitle file at {path}.")
     if path.stat().st_size > MAX_SUBTITLE_BYTES:
         raise MediaError("That subtitle file is larger than 20 MB.")
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except UnicodeDecodeError:
-        text = path.read_text(encoding="cp1252", errors="replace")
+    text = _decode_subtitles(path.read_bytes())
     cues = parse_subtitles(text)
     if not cues:
         raise MediaError("No cues were found. Use a .srt or .vtt file.")

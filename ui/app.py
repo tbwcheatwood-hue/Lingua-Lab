@@ -97,6 +97,7 @@ class LinguaLab:
         self.speech_jobs = JobRunner()
         self._speech_handlers: dict[int, object] = {}
         self._speech_cancel: threading.Event | None = None
+        self._speech_cancels: set[threading.Event] = set()
         self.import_legacy_if_needed()
         self._onboarded_done = self.store.get_setting("onboarded") is not None
 
@@ -140,6 +141,7 @@ class LinguaLab:
         self.piper_model = tk.StringVar(value=self.speech_config.piper_model)
         self.kokoro_voice = tk.StringVar(value=self.speech_config.kokoro_voice)
         self.stt_model = tk.StringVar(value=self.speech_config.stt_model)
+        self.input_device = tk.StringVar(value=self.speech_config.input_device)
 
         self.setup_shell()
         self.tutor = TutorView(self, self.tutor_panel)
@@ -435,7 +437,7 @@ class LinguaLab:
             stt_model=self.stt_model.get().strip(),
             whisper_binary=self.speech_config.whisper_binary,
             cache_limit_mb=self.speech_config.cache_limit_mb,
-            input_device=self.speech_config.input_device,
+            input_device=self.input_device.get().strip(),
         )
         self.speech_config = config
         self.speech.config = config
@@ -449,6 +451,9 @@ class LinguaLab:
         self._speech_handlers[generation] = done
 
     def cancel_speech(self) -> None:
+        for cancel in [*self._speech_cancels]:
+            cancel.set()
+        self._speech_cancels.clear()
         if self._speech_cancel is not None:
             self._speech_cancel.set()
         self.speech_jobs.cancel()
@@ -465,14 +470,18 @@ class LinguaLab:
         self.speech.stop()
         cancel = threading.Event()
         self._speech_cancel = cancel
+        self._speech_cancels.add(cancel)
         speed = 0.75 if slow else 1.0
         locale = self.locale()
 
         def work():
-            result = self.speech.synthesize(text, locale, speed, cancel)
-            if result.ok and not cancel.is_set():
-                self.speech.play(result.path)
-            return result
+            try:
+                result = self.speech.synthesize(text, locale, speed, cancel)
+                if result.ok and not cancel.is_set():
+                    self.speech.play(result.path)
+                return result
+            finally:
+                self._speech_cancels.discard(cancel)
 
         def done(result, error):
             if error:
@@ -537,6 +546,7 @@ class LinguaLab:
         callback = on_result or self._record_callback
         cancel = threading.Event()
         self._speech_cancel = cancel
+        self._speech_cancels.add(cancel)
         locale = self.locale()
 
         def work():
@@ -549,6 +559,7 @@ class LinguaLab:
                     score = self.phonemes.score(target, result.text, locale)
                 return result, shapes, measurement, score
             finally:
+                self._speech_cancels.discard(cancel)
                 path.unlink(missing_ok=True)  # raw audio is discarded by default
 
         def done(payload, error):
@@ -596,19 +607,31 @@ class LinguaLab:
     def process_jobs(self) -> None:
         if not self._alive:
             return
-        result = self.jobs.poll()
-        if result is not None and not result.cancelled:
-            done = self._handlers.pop(result.generation, None)
-            self.busy = False
-            self.apply_busy(False)
-            if done is not None:
-                done(result.value, result.error)
-        speech = self.speech_jobs.poll()
-        if speech is not None and not speech.cancelled:
-            done = self._speech_handlers.pop(speech.generation, None)
-            if done is not None:
-                done(speech.value, speech.error)
-        self._after_id = self.root.after(75, self.process_jobs)
+        try:
+            result = self.jobs.poll()
+            if result is not None and not result.cancelled:
+                done = self._handlers.pop(result.generation, None)
+                self.busy = False
+                self.apply_busy(False)
+                if done is not None:
+                    try:
+                        done(result.value, result.error)
+                    except tk.TclError:
+                        pass
+            speech = self.speech_jobs.poll()
+            if speech is not None and not speech.cancelled:
+                done = self._speech_handlers.pop(speech.generation, None)
+                if done is not None:
+                    try:
+                        done(speech.value, speech.error)
+                    except tk.TclError:
+                        pass
+        finally:
+            if self._alive:
+                try:
+                    self._after_id = self.root.after(75, self.process_jobs)
+                except tk.TclError:
+                    self._after_id = None
 
     # -- settings ----------------------------------------------------------
     def current_server(self) -> tuple[str, str, str]:
@@ -721,12 +744,14 @@ class LinguaLab:
         self.progress_view.refresh()
         return stored
 
-    def add_card(self, front: str, back: str, tag: str = "lookup", *, audio: str = "", image: str = "") -> int:
+    def add_card(
+        self, front: str, back: str, tag: str = "lookup", *, audio: str = "", image: str = "", language: str | None = None
+    ) -> int:
         front = " ".join((front or "").split())[:500]
         back = " ".join((back or "").split())[:500]
         if not front or not back:
             return 0
-        language = self.active_language
+        language = language or self.active_language
         card = {
             "id": card_id_for(language, front, back),
             "front": front,
@@ -794,16 +819,20 @@ class LinguaLab:
         )
         if not path:
             return
+        truncated = False
         try:
             if fmt == "csv":
                 write_text(path, progress_csv(self.store, self.active_language))
+                truncated = self.store.review_count(self.active_language) > 20_000
             else:
                 data = progress_json(self.store, self.catalog, self.active_language)
                 write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+                truncated = bool(data.get("reviews_truncated"))
         except OSError as exc:
             self.set_status(f"Export failed: {exc}", error=True)
             return
-        self.set_status(f"Progress exported to {path}.")
+        note = " Only the newest 20,000 reviews were included." if truncated else ""
+        self.set_status(f"Progress exported to {path}.{note}")
 
     def make_backup(self) -> None:
         try:
@@ -840,14 +869,48 @@ class LinguaLab:
             parent=self.root,
         ):
             return
+        was_running = self.companion is not None and self.companion.running
+        companion_host = self.companion.host if was_running else ""
+        companion_port = self.companion.port if was_running else 0
+        companion_token = self.companion.api.token if was_running else ""
+        if self.companion is not None:
+            self.companion.stop()
+            self.companion = None
         self.practice.stop_timers()
         self.store.close()
+        restored = False
         try:
             restore_backup(path, self.db_path, self.clock)
+            restored = True
         except (BackupError, OSError) as exc:
             messagebox.showerror("Restore failed", str(exc), parent=self.root)
         self.reopen_store()
-        self.set_status("Backup restored.")
+        if was_running:
+            try:
+                from server.api import CompanionAPI
+                from server.app import CompanionServer
+
+                api = CompanionAPI(
+                    self.store,
+                    self.catalog,
+                    self.scheduler,
+                    companion_token,
+                    self.clock,
+                    language=self.active_language,
+                )
+                self.companion = CompanionServer(api, companion_host, companion_port)
+                self.companion.start()
+            except Exception as exc:  # noqa: BLE001 - optional server must not break restore
+                self.companion = None
+                if restored:
+                    self.set_status(f"Backup restored, but the phone server did not restart: {exc}", error=True)
+                else:
+                    self.set_status("Restore failed. Your current data is unchanged.", error=True)
+                return
+        if restored:
+            self.set_status("Backup restored.")
+        else:
+            self.set_status("Restore failed. Your current data is unchanged.", error=True)
 
     def reopen_store(self) -> None:
         self.store = Storage(self.db_path, self.clock)
@@ -876,6 +939,9 @@ class LinguaLab:
                 pass
             self._after_id = None
         self.practice.stop_timers()
+        self.cancel_speech()
+        if getattr(self, "media_view", None) is not None:
+            self.media_view.stop()
         if getattr(self, "companion", None) is not None:
             self.companion.stop()
             self.companion = None

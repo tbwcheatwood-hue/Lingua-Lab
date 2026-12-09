@@ -130,6 +130,19 @@ def test_fsrs_all_four_states_and_round_trip():
     assert again.due >= state.due
 
 
+@pytest.mark.skipif(not fsrs_available(), reason="the fsrs package is not installed")
+def test_switching_to_fsrs_keeps_the_saved_interval_and_due():
+    sm2 = SM2Scheduler().rate(CardState(), Rating.GOOD, NOW)
+    switched = select_scheduler("fsrs").rate(CardState.from_dict(sm2.to_dict()), Rating.GOOD, sm2.due)
+    assert switched.due >= sm2.due
+    assert switched.interval >= sm2.interval
+    # A migrated v0.1 card has reps and an interval but no FSRS raw state.
+    legacy = CardState(step=3, interval=4.0, reps=3, due=NOW + 4 * DAY, last_review=0)
+    migrated = select_scheduler("fsrs").rate(legacy, Rating.GOOD, NOW)
+    assert migrated.due >= legacy.due
+    assert migrated.interval >= legacy.interval
+
+
 def test_fsrs_request_without_the_package_is_explicit(tmp_path):
     if fsrs_available():
         pytest.skip("fsrs is installed")

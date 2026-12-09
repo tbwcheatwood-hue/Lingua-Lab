@@ -8,13 +8,18 @@ from __future__ import annotations
 
 import html
 import json
+import posixpath
 import re
 import zipfile
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
+from xml.etree import ElementTree
 
 MAX_TEXT_BYTES = 20 * 1024 * 1024
+MAX_EPUB_TOTAL_BYTES = 50 * 1024 * 1024
+MAX_EPUB_PAGE_BYTES = 5 * 1024 * 1024
 MAX_CHAPTERS = 500
 WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?", re.UNICODE)
 CHAPTER_SEPARATOR = "\f"
@@ -121,6 +126,48 @@ def import_text(title: str, text: str, kind: str = "text") -> Document:
     return Document(title=" ".join(title.split())[:120] or "Untitled", kind=kind, chapters=(Chapter("Text", text),))
 
 
+def _xml_name(tag: str) -> str:
+    """Local part of an XML tag, with or without a namespace."""
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+def _spine_pages(archive: zipfile.ZipFile, names: set[str]) -> list[str] | None:
+    """Return the OPF spine order, or None when the EPUB has no usable OPF."""
+    try:
+        container = ElementTree.fromstring(archive.read("META-INF/container.xml"))
+        rootfile = next((item for item in container.iter() if _xml_name(item.tag) == "rootfile"), None)
+        opf_name = (rootfile.get("full-path") if rootfile is not None else "") or ""
+        if not opf_name:
+            return None
+        package = ElementTree.fromstring(archive.read(opf_name))
+    except (KeyError, ElementTree.ParseError, OSError):
+        return None
+
+    manifest: dict[str, str] = {}
+    for item in package.iter():
+        if _xml_name(item.tag) != "item":
+            continue
+        item_id = item.get("id") or ""
+        href = item.get("href") or ""
+        if item_id and href:
+            manifest[item_id] = href
+    base = posixpath.dirname(opf_name)
+    pages: list[str] = []
+    for item in package.iter():
+        if _xml_name(item.tag) != "itemref":
+            continue
+        href = manifest.get(item.get("idref") or "")
+        if not href:
+            continue
+        path = unquote(href.split("#", 1)[0])
+        if "://" in path:
+            continue
+        candidate = posixpath.normpath(posixpath.join(base, path)).lstrip("/")
+        if candidate in names and candidate.lower().endswith((".xhtml", ".html", ".htm")):
+            pages.append(candidate)
+    return pages or None
+
+
 def import_epub(path: Path | str) -> Document:
     path = Path(path)
     try:
@@ -128,19 +175,30 @@ def import_epub(path: Path | str) -> Document:
     except zipfile.BadZipFile as exc:
         raise ReaderError(f"{path.name} is not a valid EPUB archive: {exc}") from None
     with archive:
-        names = [info.filename for info in archive.infolist() if not info.is_dir()]
-        for name in names:
+        infos = {info.filename: info for info in archive.infolist() if not info.is_dir()}
+        names = set(infos)
+        for name in infos:
             if name.startswith("/") or ".." in name.split("/"):
                 raise ReaderError(f"The EPUB contains an unsafe path: {name!r}")
-        pages = sorted(
-            name
-            for name in names
-            if name.lower().endswith((".xhtml", ".html", ".htm")) and not name.startswith("META-INF/")
-        )
+        # Follow the book's spine so chapters keep the author's order and
+        # navigation/cover pages that are not in the spine are left out.
+        pages = _spine_pages(archive, names)
+        if pages is None:
+            pages = sorted(
+                name
+                for name in infos
+                if name.lower().endswith((".xhtml", ".html", ".htm")) and not name.startswith("META-INF/")
+            )
         if not pages:
             raise ReaderError("This EPUB has no readable XHTML pages.")
+        pages = pages[:MAX_CHAPTERS]
+        for page in pages:
+            if infos[page].file_size > MAX_EPUB_PAGE_BYTES:
+                raise ReaderError(f"The EPUB page {page!r} is larger than 5 MB uncompressed.")
+        if sum(info.file_size for info in infos.values()) > MAX_EPUB_TOTAL_BYTES:
+            raise ReaderError("The EPUB is larger than 50 MB uncompressed.")
         chapters = []
-        for page in pages[:MAX_CHAPTERS]:
+        for page in pages:
             raw = archive.read(page).decode("utf-8", "replace")
             text = html_to_text(raw)
             if not text.strip():

@@ -70,6 +70,43 @@ def test_threads_get_their_own_connection_and_write_together(tmp_path):
         database.close()
 
 
+def test_two_ratings_of_the_same_card_chain_their_state(tmp_path):
+    database = Storage(tmp_path / "shared.db")
+    barrier = threading.Barrier(2)
+
+    def schedule(before: dict) -> dict:
+        reps = int(before.get("reps", 0)) + 1
+        return {"step": reps, "interval": 1.0, "ease": 2.5, "lapses": 0, "reps": reps,
+                "due": 1_700_000_000 + reps * 100, "last_review": 1_699_999_000}
+
+    def rate() -> None:
+        barrier.wait(timeout=10)
+        database.record_scheduled_review(
+            card_id="same-card",
+            deck_id="imported",
+            language="Spanish (Latin America)",
+            rating=3,
+            reviewed_at=1_700_000_000,
+            scheduler="SM-2",
+            schedule=schedule,
+        )
+
+    try:
+        threads = [threading.Thread(target=rate) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        events = database.events_for_card("same-card")
+        state = database.card_state("same-card")
+        assert len(events) == 2
+        assert state["reps"] == 2
+        assert [event["previous_due"] for event in events] == [0, 1_700_000_100]
+        assert [event["next_due"] for event in events] == [1_700_000_100, 1_700_000_200]
+    finally:
+        database.close()
+
+
 def test_a_thread_cannot_keep_a_transaction_open_for_another_thread(tmp_path):
     database = Storage(tmp_path / "shared.db")
     started = threading.Event()

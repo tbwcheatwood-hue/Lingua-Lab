@@ -201,6 +201,9 @@ class ReaderView:
     def refresh_text(self) -> None:
         if self.row is None:
             return
+        # A lookup can refresh after a 1.5 s delay. Save the visible line now,
+        # so a mouse-scrolled view does not jump back to the old saved place.
+        self.save_position()
         self.load(self.row)
 
     def lookup_selection(self) -> None:

@@ -63,7 +63,30 @@ def _check_model(name: str) -> str:
 
 
 def _clean(content: str) -> str:
-    return re.sub(r" think[\s\S]*? response", "", content, flags=re.S).split(" think", 1)[0].strip()
+    """Drop an optional reasoning block without touching normal prose.
+
+    Models emit either ``<think>...</think>`` or the two-token form
+    `` thinking... response``. Only those delimiters are removed, so a normal
+    sentence such as "I think this helps" stays intact.
+    """
+    content = re.sub(
+        r"<(think|thinking)\b[^>]*>[\s\S]*?</\1>",
+        "",
+        content,
+        flags=re.I,
+    )
+    # An unclosed thinking tag can appear when a reply is cut short. Keep the
+    # visible answer only; never split on a bare word "think".
+    content = re.sub(r"<(think|thinking)\b[^>]*>[\s\S]*$", "", content, flags=re.I)
+    # Some local templates use the bare two-token form on their own lines.
+    # Require both markers and a line start, so normal prose is not touched.
+    content = re.sub(
+        r"(?:^|\n)\s*think\b[\s\S]*?\bresponse\b\s*",
+        "",
+        content,
+        flags=re.I,
+    )
+    return content.strip()
 
 
 def _parse_json(text: str) -> dict | None:

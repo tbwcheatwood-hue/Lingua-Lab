@@ -1,7 +1,9 @@
 """SQLite creation, migrations, transactions and statistics."""
 from __future__ import annotations
 
+import os
 import sqlite3
+import stat
 
 import pytest
 
@@ -116,7 +118,7 @@ def test_accuracy_weakest_cards_and_daily_counts(store, clock):
             before=None,
             after={"due": int(clock.now + DAY), "interval": 1},
         )
-    assert store.accuracy() == pytest.approx(2 / 5)
+    assert store.accuracy() == pytest.approx(3 / 5)
     weakest = store.weakest_cards(limit=2)
     assert weakest[0]["accuracy"] <= weakest[-1]["accuracy"]
     assert store.reviewed_today(today=local_day(NOW)) == 5
@@ -159,6 +161,19 @@ def test_reader_texts_and_media_positions(store):
     media_id = store.add_media("/tmp/clip.mp4", "Clip", "/tmp/clip.srt")
     store.set_media_position(media_id, 3)
     assert store.media_files()[0]["position"] == 3
+
+
+def test_new_data_directory_and_database_are_private(tmp_path):
+    if os.name == "nt":
+        pytest.skip("POSIX permissions are not meaningful on Windows")
+    old = os.umask(0o022)
+    try:
+        database = Storage(tmp_path / "private" / "study.db")
+        database.close()
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE((tmp_path / "private").stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / "private" / "study.db").stat().st_mode) == 0o600
 
 
 def test_snapshot_is_a_consistent_copy(tmp_path, store, clock):

@@ -81,20 +81,21 @@ class StudySession:
     def rate(self, card: Card, rating: Rating | int):
         """Schedule one card and commit the event and state together."""
         now = self.clock()
-        before = self.store.card_state(card.id)
-        state = CardState.from_dict(before)
-        after = self.scheduler.rate(state, Rating(int(rating)), now)
-        self.store.record_review(
+        wanted = Rating(int(rating))
+
+        def schedule(before: dict) -> dict:
+            return self.scheduler.rate(CardState.from_dict(before), wanted, now).to_dict()
+
+        after, _event_id = self.store.record_scheduled_review(
             card_id=card.id,
             deck_id=card.deck_id or IMPORTED_DECK_ID,
             language=card.language,
             rating=int(rating),
             reviewed_at=now,
             scheduler=self.scheduler.name,
-            before=before,
-            after=after.to_dict(),
+            schedule=schedule,
         )
-        return after
+        return CardState.from_dict(after)
 
     # -- quizzes -----------------------------------------------------------
     def record_quiz(self, language: str, topic: str, score: int, total: int) -> int:

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import time
 import tkinter as tk
 
@@ -23,7 +25,11 @@ def app(tmp_path, gui_root):
     application = LinguaLab(root, tmp_path / "progress.json")
     root.update()
     yield root, application
-    application.close()
+    if application._alive:
+        try:
+            application.close()
+        except tk.TclError:
+            pass
 
 
 def pump(root, seconds=0.15):
@@ -121,15 +127,53 @@ def test_media_subtitles_load_and_playback_explains_missing_media(app, tmp_path)
     assert "Open a media file" in application.media_view.info.cget("text")
 
 
+def test_close_stops_a_media_child(app):
+    root, application = app
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+    try:
+        application.media_view.process = child
+        application.close()
+        assert child.poll() is not None
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+
+
+def test_job_handler_tclerror_keeps_polling(app):
+    root, application = app
+
+    def fail(value, error):
+        raise tk.TclError("dialog was closed")
+
+    application.run_job(lambda: "ok", fail)
+    deadline = time.time() + 2
+    while application.jobs.results.empty() and time.time() < deadline:
+        time.sleep(0.01)
+    before = application._after_id
+    try:
+        application.process_jobs()
+    except tk.TclError:
+        pass
+    assert application._after_id != before
+
+
+def test_add_card_uses_the_explicit_language(app):
+    root, application = app
+    application.add_card("Hello", "こんにちは", language="Japanese")
+    rows = application.store.imported_cards("Japanese")
+    assert any(row["back"] == "こんにちは" for row in rows)
+
+
 def test_companion_controls_refuse_a_short_pin(app):
     root, application = app
     view = application.connect
     view.make_pin()
-    assert 4 <= len(view.companion_pin.get()) <= 8
-    view.companion_pin.set("12")
+    assert 6 <= len(view.companion_pin.get()) <= 8
+    view.companion_pin.set("12345")
     view.start_companion()
-    assert "at least 4" in view.companion_note.cget("text")
-    view.companion_pin.set("1234")
+    assert "at least 6" in view.companion_note.cget("text")
+    view.companion_pin.set("123456")
     view.companion_port.set("not-a-port")
     view.start_companion()
     assert "port must be a number" in view.companion_note.cget("text")

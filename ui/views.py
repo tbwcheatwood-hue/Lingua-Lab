@@ -693,7 +693,7 @@ class ConnectView:
         kit.label(p, "Speech (optional, local only)", 15, weight="bold").pack(anchor="w")
         kit.label(
             p,
-            "Speech needs a local voice or recognizer you installed yourself. The app never downloads a model.",
+            "Speech uses the local engines and model files you installed. Automatic model downloads are disabled.",
             10,
             palette.muted,
             wraplength=680,
@@ -708,6 +708,7 @@ class ConnectView:
         self.piper_entry = ttk.Entry(speech, textvariable=self.app.piper_model)
         self.kokoro_entry = ttk.Entry(speech, textvariable=self.app.kokoro_voice)
         self.stt_entry = ttk.Entry(speech, textvariable=self.app.stt_model)
+        self.input_entry = ttk.Entry(speech, textvariable=self.app.input_device)
         for index, (label, widget) in enumerate(
             (
                 ("TEXT TO SPEECH", self.tts_box),
@@ -715,6 +716,7 @@ class ConnectView:
                 ("KOKORO VOICE", self.kokoro_entry),
                 ("SPEECH TO TEXT", self.stt_box),
                 ("WHISPER MODEL", self.stt_entry),
+                ("INPUT DEVICE (optional)", self.input_entry),
             )
         ):
             kit.label(speech, label, 9, palette.muted, weight="bold").grid(row=index, column=0, sticky="w", padx=(0, 12), pady=3)
@@ -779,7 +781,7 @@ class ConnectView:
         kit.label(
             p,
             "Serve a dark review page on your local network. The server needs the companion extra "
-            "(fastapi, uvicorn), a PIN of at least 4 characters, and this database. Keep it on loopback "
+            "(fastapi, uvicorn), a PIN of at least 6 characters, and this database. Keep it on loopback "
             "unless you trust every device on the network.",
             10,
             palette.muted,
@@ -993,8 +995,8 @@ class ConnectView:
             self.companion_note.configure(text="The server is already running.", fg=app.palette.muted)
             return
         pin = self.companion_pin.get().strip()
-        if len(pin) < 4:
-            self.companion_note.configure(text="Set a PIN of at least 4 characters first.", fg=app.palette.red)
+        if len(pin) < 6:
+            self.companion_note.configure(text="Set a PIN of at least 6 characters first.", fg=app.palette.red)
             return
         host = self.companion_host.get().strip() or "127.0.0.1"
         try:
@@ -1012,7 +1014,7 @@ class ConnectView:
             self.companion_note.configure(text=f"The companion server is unavailable: {exc}", fg=app.palette.red)
             return
         try:
-            api = CompanionAPI(app.store, app.catalog, app.scheduler, pin, app.clock)
+            api = CompanionAPI(app.store, app.catalog, app.scheduler, pin, app.clock, language=app.active_language)
             server = CompanionServer(api, host, port)
             url = server.start()
         except Exception as exc:  # noqa: BLE001 - a port in use is a message, not a crash

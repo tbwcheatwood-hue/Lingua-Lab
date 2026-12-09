@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from core.decks import DEFAULT_LANGUAGE
+from core.storage import local_day, timestamp_for
 
 ALL_LANGUAGES = "All languages"
 ALL_DECKS = "All decks"
@@ -116,8 +117,10 @@ class ProgressView:
         now = self.app.clock()
         states = store.states()
         cards = self.scope_cards()
-        # Due today means due before the end of the learner's local day.
-        end_of_day = now + (86_400 - (now % 86_400))
+        # Due today means due before the next local midnight, including DST.
+        from datetime import date, timedelta
+
+        end_of_day = timestamp_for((date.fromisoformat(local_day(now)) + timedelta(days=1)).isoformat())
         due = sum(int(states.get(card.id, {}).get("due", 0)) < end_of_day for card in cards)
         streak = store.streak()
         all_accuracy = store.accuracy(self._languages()[0] if len(self._languages()) == 1 else None)

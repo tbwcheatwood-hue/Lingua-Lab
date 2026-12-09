@@ -39,6 +39,31 @@ def make_epub(path, pages):
     return path
 
 
+def make_spine_epub(path, pages, spine):
+    """EPUB with an OPF manifest and a spine in a deliberately different order."""
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("mimetype", "application/epub+zip")
+        archive.writestr("META-INF/container.xml", EPUB_CONTAINER)
+        for name, title, body in pages:
+            archive.writestr(
+                name,
+                f"<?xml version='1.0'?><html><head><title>{title}</title></head>"
+                f"<body><h1>{title}</h1><p>{body}</p></body></html>",
+            )
+        manifest = "".join(
+            f'<item id="{name.rsplit("/", 1)[-1].split(".")[0]}" href="{name.rsplit("/", 1)[-1]}" '
+            'media-type="application/xhtml+xml"/>'
+            for name, _title, _body in pages
+        )
+        refs = "".join(f'<itemref idref="{item}"/>' for item in spine)
+        archive.writestr(
+            "OEBPS/content.opf",
+            f'<?xml version="1.0"?><package><manifest>{manifest}</manifest>'
+            f"<spine>{refs}</spine></package>",
+        )
+    return path
+
+
 def test_import_text_and_token_positions():
     document = import_text("A café", "Hola, ¿quieres un café?  ¡Sí!")
     assert document.kind == "text"
@@ -59,6 +84,32 @@ def test_comprehension_uses_unique_words_and_status():
     assert result["known_percent"] == pytest.approx(20)
     assert "Known 20%" in meter_text(result)
     assert meter_text(comprehension("", {})) == "No words in this text yet."
+
+
+def test_epub_uses_spine_order_and_skips_navigation(tmp_path):
+    path = make_spine_epub(
+        tmp_path / "spine.epub",
+        [
+            ("OEBPS/ch10.xhtml", "Ten", "Diez."),
+            ("OEBPS/ch2.xhtml", "Two", "Dos."),
+            ("OEBPS/nav.xhtml", "Contents", "Contents"),
+        ],
+        ["ch2", "ch10"],
+    )
+    document = import_epub(path)
+    assert [chapter.title for chapter in document.chapters] == ["Two", "Ten"]
+    assert all("Contents" not in chapter.text for chapter in document.chapters)
+
+
+def test_epub_rejects_an_oversized_uncompressed_page(tmp_path):
+    path = tmp_path / "bomb.epub"
+    page = "<html><body>" + ("a" * 6_000_000) + "</body></html>"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("META-INF/container.xml", EPUB_CONTAINER)
+        archive.writestr("OEBPS/big.xhtml", page)
+    with pytest.raises(ReaderError) as error:
+        import_epub(path)
+    assert "uncompressed" in str(error.value)
 
 
 def test_epub_import_strips_markup_and_scripts(tmp_path):
@@ -120,6 +171,18 @@ def test_html_to_text_keeps_paragraph_breaks():
     text = html_to_text("<p>Uno</p><p>Dos<script>bad()</script></p>")
     assert "Uno" in text and "Dos" in text
     assert "bad" not in text
+
+
+def test_refresh_saves_visible_position_first():
+    from ui.reader import ReaderView
+
+    view = object.__new__(ReaderView)
+    view.row = {"id": 4}
+    calls = []
+    view.save_position = lambda: calls.append("save")
+    view.load = lambda row: calls.append(("load", row["id"]))
+    view.refresh_text()
+    assert calls == ["save", ("load", 4)]
 
 
 def test_position_encoding():

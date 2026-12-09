@@ -9,7 +9,7 @@ import zipfile
 import pytest
 
 from core import exchange
-from core.decks import load_deck_file
+from core.decks import Card, load_deck_file
 from core.exchange import (
     BackupError,
     ImportError,
@@ -23,7 +23,7 @@ from core.exchange import (
     progress_json,
 )
 from core.scheduler import Rating
-from core.storage import Storage
+from core.storage import Storage, local_day
 from core.study import StudySession
 
 
@@ -164,7 +164,7 @@ def test_apkg_import_commits_in_one_transaction(tmp_path, store):
     assert result.added == 1
     card = store.imported_cards("Spanish (Latin America)")[0]
     assert card["card_id"] == card_id_for("Spanish (Latin America)", "one", "uno")
-    assert card["tags"] == ["imported"]
+    assert card["tags"] == ["numbers"]
 
 
 # ---- exports and backup ----------------------------------------------------
@@ -221,6 +221,123 @@ def test_backup_round_trip_and_damage_detection(tmp_path, store, deck_catalog, c
             target_zip.writestr(item.filename, data)
     with pytest.raises(BackupError):
         inspect_backup(damaged)
+
+
+def test_apkg_uses_model_field_order_and_keeps_tags(tmp_path, store):
+    models = {
+        "1": {
+            "name": "Reversed",
+            "flds": [{"name": "Back", "ord": 0}, {"name": "Front", "ord": 1}],
+            "tmpls": [{"qfmt": "{{Front}}", "afmt": "{{Back}}"}],
+        }
+    }
+    path = make_apkg(
+        tmp_path / "reversed.apkg",
+        [{"fields": ["hola", "hello"], "tags": "numbers greetings"}],
+        models=models,
+    )
+    preview = preview_apkg(path)
+    assert (preview.rows[0].front, preview.rows[0].back) == ("hello", "hola")
+    commit_import(store, preview, "Spanish (Latin America)", "Imported")
+    card = store.imported_cards("Spanish (Latin America)")[0]
+    assert card["tags"] == ["numbers", "greetings"]
+
+
+def test_progress_export_filters_before_the_limit(tmp_path, store, deck_catalog):
+    def event(card, language, timestamp):
+        return {
+            "card_id": card,
+            "deck_id": "d",
+            "language": language,
+            "rating": 3,
+            "reviewed_at": timestamp,
+            "local_day": local_day(timestamp),
+            "previous_due": 0,
+            "next_due": timestamp + 86_400,
+            "interval": 1.0,
+            "elapsed": 0.0,
+            "scheduler": "SM-2",
+            "source": "review",
+        }
+
+    rows = [event("g", "German", 200_000 + index) for index in range(20_001)]
+    rows += [event("s1", "Spanish (Latin America)", 100), event("s2", "Spanish (Latin America)", 101)]
+    with store.transaction() as cur:
+        cur.executemany(
+            "INSERT INTO review_events (card_id, deck_id, language, rating, reviewed_at, local_day,"
+            " previous_due, next_due, interval, elapsed, scheduler, source)"
+            " VALUES (:card_id, :deck_id, :language, :rating, :reviewed_at, :local_day,"
+            " :previous_due, :next_due, :interval, :elapsed, :scheduler, :source)",
+            rows,
+        )
+    spanish = progress_json(store, deck_catalog, "Spanish (Latin America)")
+    assert len(spanish["reviews"]) == 2
+    assert spanish["reviews_exported"] == 2
+    assert spanish["reviews_total"] == 2
+    assert spanish["reviews_truncated"] is False
+    german = progress_json(store, deck_catalog, "German")
+    assert german["reviews_exported"] == 20_000
+    assert german["reviews_total"] == 20_001
+    assert german["reviews_truncated"] is True
+
+
+def test_exports_keep_imported_text_and_media_fields(store, deck_catalog):
+    store.add_cards(
+        [{"id": "imported-one", "front": "Hola", "back": "Hello", "accept": [], "tags": ["imported"]}],
+        deck_id="imported",
+        language="Spanish (Latin America)",
+        topic="Imported",
+        source="test",
+        policy="skip",
+    )
+    store.record_review(
+        card_id="imported-one",
+        deck_id="imported",
+        language="Spanish (Latin America)",
+        rating=3,
+        reviewed_at=1_700_000_000,
+        scheduler="SM-2",
+        before=None,
+        after={"due": 1_700_086_400, "interval": 1, "reps": 1},
+    )
+    exported = progress_json(store, deck_catalog, "Spanish (Latin America)")
+    assert exported["cards"][0]["front"] == "Hola"
+    assert exported["cards"][0]["back"] == "Hello"
+    card = Card(id="media-card", front="a", back="b", cloze="a ___", audio="a.wav", image="a.png")
+    media = deck_json(deck_catalog, "Spanish (Latin America)", [card])
+    assert media["topics"][-1]["cards"][0]["cloze"] == "a ___"
+    assert media["topics"][-1]["cards"][0]["audio"] == "a.wav"
+    assert media["topics"][-1]["cards"][0]["image"] == "a.png"
+
+
+def test_empty_manifest_backup_is_rejected(tmp_path):
+    archive = tmp_path / "empty.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr(
+            "manifest.json",
+            json.dumps({"schema_version": exchange.BACKUP_SCHEMA, "database_schema": 2, "files": []}),
+        )
+    with pytest.raises(BackupError):
+        inspect_backup(archive)
+
+
+def test_restore_works_across_filesystems(tmp_path, store, deck_catalog, clock):
+    shm = pathlib.Path("/dev/shm")
+    if not shm.is_dir():
+        pytest.skip("no /dev/shm for a cross-filesystem test")
+    backup = create_backup(store, deck_catalog, tmp_path / "backups", clock=clock)
+    target = shm / f"lingua-restore-{id(store)}.db"
+    try:
+        exchange.restore_backup(backup, target, clock=clock)
+        restored = Storage(target)
+        try:
+            assert restored.integrity_check()
+        finally:
+            restored.close()
+    finally:
+        target.unlink(missing_ok=True)
+        for path in shm.glob(f"{target.name}.restore-*.tmp"):
+            path.unlink(missing_ok=True)
 
 
 def test_newer_backup_schema_is_refused(tmp_path):

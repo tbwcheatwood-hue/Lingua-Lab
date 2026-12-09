@@ -15,7 +15,7 @@ from core.scheduler import CardState, Rating
 from core.storage import Storage
 from core.study import StudySession
 
-MIN_TOKEN = 4
+MIN_TOKEN = 6
 MAX_TOKEN = 128
 
 
@@ -24,7 +24,7 @@ class CompanionError(ValueError):
 
 
 class CompanionAPI:
-    def __init__(self, store: Storage, catalog: DeckCatalog, scheduler, token: str, clock=None) -> None:
+    def __init__(self, store: Storage, catalog: DeckCatalog, scheduler, token: str, clock=None, language: str | None = None) -> None:
         token = (token or "").strip()
         if not MIN_TOKEN <= len(token) <= MAX_TOKEN:
             raise CompanionError(f"The access PIN must be {MIN_TOKEN} to {MAX_TOKEN} characters.")
@@ -33,6 +33,7 @@ class CompanionAPI:
         self.scheduler = scheduler
         self.token = token
         self.clock = clock or store.clock
+        self.language = language
         self.session = StudySession(store, catalog, scheduler, self.clock)
 
     # -- auth --------------------------------------------------------------
@@ -55,10 +56,12 @@ class CompanionAPI:
 
     def due(self, limit: int = 60) -> list[dict]:
         now = int(self.clock())
-        states = self.store.states()
+        states = self.store.states(language=self.language)
         cards = self.card_map()
         rows = []
         for card in cards.values():
+            if self.language and card.language != self.language:
+                continue
             state = states.get(card.id, {})
             due = int(state.get("due", 0))
             if due > now:
@@ -91,34 +94,38 @@ class CompanionAPI:
         card = self.card_map().get(card_id)
         if card is None:
             raise CompanionError("unknown card")
-        before = self.store.card_state(card.id)
-        state = CardState.from_dict(before)
-        after = self.scheduler.rate(state, Rating(rating), int(self.clock()))
-        self.store.record_review(
+        now = int(self.clock())
+        wanted = Rating(rating)
+
+        def schedule(before: dict) -> dict:
+            return self.scheduler.rate(CardState.from_dict(before), wanted, now).to_dict()
+
+        after, _event_id = self.store.record_scheduled_review(
             card_id=card.id,
             deck_id=card.deck_id or "imported",
             language=card.language,
             rating=rating,
-            reviewed_at=int(self.clock()),
+            reviewed_at=now,
             scheduler=self.scheduler.name,
-            before=before,
-            after=after.to_dict(),
+            schedule=schedule,
             source="companion",
         )
-        return {"card_id": card.id, "rating": rating, "due": after.due, "interval": after.interval}
+        return {"card_id": card.id, "rating": rating, "due": after["due"], "interval": after["interval"]}
 
     def stats(self) -> dict:
         cards = self.card_map()
-        states = self.store.states()
+        states = self.store.states(language=self.language)
+        if self.language:
+            cards = {card_id: card for card_id, card in cards.items() if card.language == self.language}
         now = int(self.clock())
         due = sum(int(states.get(card_id, {}).get("due", 0)) <= now for card_id in cards)
         return {
             "due": due,
             "cards": len(cards),
-            "known_words": self.store.known_count(),
+            "known_words": self.store.known_count(self.language),
             "streak": self.store.streak(),
-            "reviews": self.store.review_count(),
-            "language": (self.catalog.languages() or ("",))[0],
+            "reviews": self.store.review_count(self.language),
+            "language": self.language or (self.catalog.languages() or ("",))[0],
         }
 
     def audio_for(self, card_id: str) -> Path | None:

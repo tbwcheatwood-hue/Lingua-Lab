@@ -1,7 +1,6 @@
 """Subtitles, clipping, playback errors and transcription fallbacks."""
 from __future__ import annotations
 
-import pathlib
 import shutil
 import subprocess
 import types
@@ -10,6 +9,7 @@ import pytest
 
 from engine import media
 from engine.media import Cue, MediaError
+from ui.media import MediaView
 
 SRT = """1
 00:00:01,000 --> 00:00:03,500
@@ -62,6 +62,83 @@ def test_load_subtitles_and_translation_merge(tmp_path):
         media.load_subtitles(empty)
     with pytest.raises(MediaError):
         media.load_subtitles(tmp_path / "absent.srt")
+
+
+def test_load_cp932_japanese_subtitles(tmp_path):
+    path = tmp_path / "japanese.srt"
+    text = "1\n00:00:01,000 --> 00:00:03,000\nこんにちは、世界！\n"
+    path.write_bytes(text.encode("cp932"))
+    cues = media.load_subtitles(path)
+    assert cues[0].text == "こんにちは、世界！"
+
+
+def test_media_stop_terminates_and_waits_once(tmp_path):
+    class Process:
+        def __init__(self):
+            self.terminated = False
+            self.waited = 0
+
+        def poll(self):
+            return 0 if self.terminated else None
+
+        def terminate(self):
+            self.terminated = True
+
+        def kill(self):
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            self.waited += 1
+            return 0
+
+    view = object.__new__(MediaView)
+    process = Process()
+    view.process = process
+    view.looping = True
+    view.stop()
+    assert process.terminated and process.waited == 1
+    assert view.process is None and view.looping is False
+    view.stop()
+
+
+def test_clip_keeps_language_at_start(tmp_path, monkeypatch):
+    import ui.media as media_ui
+
+    monkeypatch.setattr(media_ui, "media_dir", lambda: tmp_path)
+    monkeypatch.setattr(media_ui.media_engine, "clip_audio", lambda *args: tmp_path / "clip.wav")
+    monkeypatch.setattr(media_ui.media_engine, "frame_image", lambda *args: tmp_path / "clip.png")
+
+    class Info:
+        def configure(self, **kwargs):
+            pass
+
+    class Listbox:
+        def curselection(self):
+            return (0,)
+
+    class App:
+        busy = False
+        active_language = "Spanish (Latin America)"
+        added = None
+
+        def run_job(self, work, done, label=None):
+            result = work()
+            self.active_language = "Japanese"
+            done(result, None)
+
+        def add_card(self, front, back, **kwargs):
+            self.added = (front, back, kwargs)
+            return 1
+
+    app = App()
+    view = object.__new__(MediaView)
+    view.app = app
+    view.info = Info()
+    view.listbox = Listbox()
+    view.media_path = tmp_path / "clip.mp4"
+    view.cues = [Cue(1.0, 2.0, "hola")]
+    view.clip()
+    assert app.added[2]["language"] == "Spanish (Latin America)"
 
 
 def test_missing_ffmpeg_is_explained(tmp_path):

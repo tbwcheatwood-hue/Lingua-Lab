@@ -108,6 +108,8 @@ class WaveformDialog(tk.Toplevel):
             return result, shapes
 
         def done(payload, error):
+            if not self.winfo_exists():
+                return
             self.reference_button.state(["!disabled"])
             if error:
                 self.note.configure(text=error)

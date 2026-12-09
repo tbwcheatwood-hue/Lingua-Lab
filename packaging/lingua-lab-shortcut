@@ -22,7 +22,7 @@ fail() {
 
 # 1. Is the app installed? A shortcut to nowhere is worse than no shortcut.
 if ! command -v "$BIN" >/dev/null 2>&1; then
-    fail "Lingua Lab is not installed. '$BIN' is not on PATH. Install the Debian package first, for example: sudo apt install ./lingua-lab_0.2.0_all.deb" 2
+    fail "Lingua Lab is not installed. '$BIN' is not on PATH. Install the Debian package first, for example: sudo apt install ./lingua-lab_0.3.1_all.deb" 2
 fi
 if [ ! -f "$APP_DIR/lingua_lab.py" ]; then
     fail "Lingua Lab is not installed correctly. $APP_DIR/lingua_lab.py is missing. Reinstall the package, or run this command from a source checkout with LINGUA_LAB_APP_DIR set to the checkout." 2
@@ -41,13 +41,20 @@ fi
 target="$desktop_dir/$SHORTCUT_NAME"
 tmp="$target.tmp.$$"
 trap 'rm -f "$tmp"' EXIT INT TERM
+# Quote the command for the Desktop Entry Exec key. Escape the characters the
+# specification treats specially inside a quoted argument, including percent
+# field codes.
+escape_exec() {
+    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\$/\\$/g' -e 's/`/\\`/g' -e 's/%/%%/g'
+}
+EXEC_VALUE="\"$(escape_exec "$BIN")\""
 cat > "$tmp" <<EOF
 [Desktop Entry]
 Type=Application
 Version=1.0
 Name=Lingua Lab
 Comment=Practice languages with local AI and offline flashcards
-Exec=$BIN
+Exec=$EXEC_VALUE
 Icon=$ICON
 Terminal=false
 Categories=Education;Languages;

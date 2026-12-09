@@ -8,6 +8,7 @@ migration leaves the previous schema intact.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -196,11 +197,23 @@ class Storage:
         if str(self.path) == ":memory:":
             self._memory_conn = self._connect()
         else:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+            parent = self.path.parent
+            created = not parent.exists()
+            parent.mkdir(parents=True, exist_ok=True)
+            if created:
+                try:
+                    os.chmod(parent, 0o700)
+                except OSError:
+                    pass
             # Set WAL once, before the companion server starts its threads.
             # A later journal_mode change would need a lock on an open database.
             self.conn.execute("PRAGMA journal_mode = WAL")
         self.migrate()
+        if str(self.path) != ":memory:":
+            try:
+                os.chmod(self.path, 0o600)
+            except OSError:
+                pass
 
     # -- connections -------------------------------------------------------
     def _connect(self) -> sqlite3.Connection:
@@ -399,10 +412,62 @@ class Storage:
             )
             return cur.lastrowid
 
-    def review_events(self, limit: int = 1000) -> list[dict]:
-        rows = self.conn.execute(
-            "SELECT * FROM review_events ORDER BY reviewed_at DESC, id DESC LIMIT ?", (limit,)
-        )
+    def record_scheduled_review(
+        self,
+        *,
+        card_id: str,
+        deck_id: str,
+        language: str,
+        rating: int,
+        reviewed_at: float,
+        scheduler: str,
+        schedule,
+        source: str = "review",
+    ) -> tuple[dict, int]:
+        """Read, schedule and write one review inside one write transaction.
+
+        The scheduling callback receives the current stored state. Holding the
+        transaction across the read closes the desktop/phone race where two
+        ratings both start from the same repetition count.
+        """
+        reviewed_at = int(reviewed_at)
+        with self.transaction() as cur:
+            row = cur.execute("SELECT * FROM card_state WHERE card_id = ?", (card_id,)).fetchone()
+            before = _state_row(row) if row else {}
+            after = schedule(before)
+            previous_due = int(before.get("due", 0))
+            elapsed = max(0.0, reviewed_at - int(before.get("last_review", 0))) if before else 0.0
+            _upsert_state(cur, card_id, deck_id, language, scheduler, after, reviewed_at)
+            cur.execute(
+                "INSERT INTO review_events (card_id, deck_id, language, rating, reviewed_at, local_day,"
+                " previous_due, next_due, interval, elapsed, scheduler, source)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    card_id,
+                    deck_id,
+                    language,
+                    int(rating),
+                    reviewed_at,
+                    local_day(reviewed_at),
+                    previous_due,
+                    int(after.get("due", 0)),
+                    float(after.get("interval", 0)),
+                    elapsed,
+                    scheduler,
+                    source,
+                ),
+            )
+            return after, cur.lastrowid
+
+    def review_events(self, limit: int = 1000, language: str | None = None) -> list[dict]:
+        sql = "SELECT * FROM review_events"
+        args: list = []
+        if language:
+            sql += " WHERE language = ?"
+            args.append(language)
+        sql += " ORDER BY reviewed_at DESC, id DESC LIMIT ?"
+        args.append(limit)
+        rows = self.conn.execute(sql, args)
         return [dict(row) for row in rows]
 
     def events_for_card(self, card_id: str) -> list[dict]:
@@ -411,8 +476,13 @@ class Storage:
         )
         return [dict(row) for row in rows]
 
-    def review_count(self) -> int:
-        return self.conn.execute("SELECT COUNT(*) FROM review_events").fetchone()[0]
+    def review_count(self, language: str | None = None) -> int:
+        sql = "SELECT COUNT(*) FROM review_events"
+        args: tuple = ()
+        if language:
+            sql += " WHERE language = ?"
+            args = (language,)
+        return self.conn.execute(sql, args).fetchone()[0]
 
     # -- known words -------------------------------------------------------
     def set_word_status(self, language: str, word: str, status: str) -> str:
@@ -666,6 +736,9 @@ class Storage:
         row = self.conn.execute("SELECT value FROM legacy_counters WHERE name = ?", (name,)).fetchone()
         return row["value"] if row else default
 
+    def legacy_counters(self) -> dict[str, int]:
+        return {row["name"]: row["value"] for row in self.conn.execute("SELECT name, value FROM legacy_counters")}
+
     def import_legacy(
         self,
         *,
@@ -715,7 +788,7 @@ class Storage:
         today = date.fromisoformat(local_day(self.clock()))
         start = (today - timedelta(days=days - 1)).isoformat()
         rows = self.conn.execute(
-            "SELECT local_day, COUNT(*) AS reviews, SUM(CASE WHEN rating >= 3 THEN 1 ELSE 0 END) AS correct"
+            "SELECT local_day, COUNT(*) AS reviews, SUM(CASE WHEN rating >= 2 THEN 1 ELSE 0 END) AS correct"
             " FROM review_events WHERE local_day >= ? GROUP BY local_day ORDER BY local_day",
             (start,),
         )
@@ -754,7 +827,7 @@ class Storage:
         ).fetchone()[0]
 
     def accuracy(self, language: str | None = None) -> float | None:
-        sql = "SELECT COUNT(*) AS n, SUM(CASE WHEN rating >= 3 THEN 1 ELSE 0 END) AS ok FROM review_events"
+        sql = "SELECT COUNT(*) AS n, SUM(CASE WHEN rating >= 2 THEN 1 ELSE 0 END) AS ok FROM review_events"
         args: tuple = ()
         if language:
             sql += " WHERE language = ?"
@@ -765,7 +838,7 @@ class Storage:
     def weakest_cards(self, language: str | None = None, deck_id: str | None = None, limit: int = 10) -> list[dict]:
         sql = (
             "SELECT card_id, deck_id, language, COUNT(*) AS reviews,"
-            " SUM(CASE WHEN rating >= 3 THEN 1 ELSE 0 END) AS correct,"
+            " SUM(CASE WHEN rating >= 2 THEN 1 ELSE 0 END) AS correct,"
             " MAX(reviewed_at) AS last_review"
             " FROM review_events"
         )

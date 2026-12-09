@@ -5,8 +5,31 @@ import tkinter as tk
 from tkinter import ttk
 
 from core.scheduler import Rating
-from core.textnorm import compare_words
+from core.textnorm import accepted_answers, check_answer
 from engine.vad import VadMonitor
+
+
+def prompt_finished(speech_jobs, speech) -> bool:
+    """True when synthesis has finished and playback is no longer running."""
+    return not bool(getattr(speech_jobs, "busy", False)) and not speech.speaking()
+
+
+def grade_spoken(card, heard: str, comparison: dict | None = None, score=None) -> bool:
+    """Decide whether a spoken answer is acceptable for this card.
+
+    Stored alternatives win first. A phoneme match comes next, because a
+    recognizer can spell the same sounds differently (for example b/v in
+    Spanish). The word-diff ratio is only a fallback.
+    """
+    text = (heard or "").strip()
+    if not text:
+        return False
+    expected = accepted_answers(card.back, getattr(card, "accept", ()))
+    if check_answer(text, expected)["ok"]:
+        return True
+    if score is not None and getattr(score, "ok", False):
+        return True
+    return bool(comparison and comparison.get("ratio", 0.0) >= 0.6)
 
 
 class HandsFreeDialog(tk.Toplevel):
@@ -22,6 +45,8 @@ class HandsFreeDialog(tk.Toplevel):
         super().__init__(app.root)
         self.app = app
         self.monitor: VadMonitor | None = None
+        self._prompt_after = None
+        self._prompt_elapsed = 0
         self.automatic = tk.BooleanVar(value=True)
         self.card = app.practice.current_card()
         self.title("Hands-free drill")
@@ -123,10 +148,27 @@ class HandsFreeDialog(tk.Toplevel):
             return
         self.score.configure(text="")
         self.status.configure(text="Listen to the prompt…")
+        self._cancel_prompt_wait()
+        self._prompt_elapsed = 0
         self.say_prompt()
-        self.after(1200, self.start_recording)
+        self._wait_for_prompt()
+
+    def _wait_for_prompt(self) -> None:
+        """Start the recorder only after synthesis and playback finish."""
+        self._prompt_after = None
+        if not self.winfo_exists():
+            return
+        busy = not prompt_finished(self.app.speech_jobs, self.app.speech)
+        if busy and self._prompt_elapsed < 15_000:
+            self._prompt_elapsed += 100
+            self._prompt_after = self.after(100, self._wait_for_prompt)
+            return
+        if busy:
+            self.status.configure(text="The prompt is taking too long; start listening now.")
+        self.start_recording()
 
     def start_recording(self) -> None:
+        self._prompt_after = None
         try:
             path = self.app.speech.start_recording()
         except Exception as exc:  # noqa: BLE001 - SpeechError with a clean message
@@ -170,7 +212,7 @@ class HandsFreeDialog(tk.Toplevel):
         self.status.configure(
             text=f"Heard: {result.text or '(nothing)'}   ·   Target: {target}"
         )
-        correct = comparison["ratio"] >= 0.6
+        correct = grade_spoken(self.card, result.text, comparison, score)
         self.app.session.rate(self.card, Rating.GOOD if correct else Rating.AGAIN)
         self.app.practice.update_progress()
         self.app.progress_view.refresh()
@@ -181,7 +223,16 @@ class HandsFreeDialog(tk.Toplevel):
         else:
             self.start_button.configure(text="Next card", command=self.next_card)
 
+    def _cancel_prompt_wait(self) -> None:
+        if self._prompt_after is not None:
+            try:
+                self.after_cancel(self._prompt_after)
+            except tk.TclError:
+                pass
+            self._prompt_after = None
+
     def stop_monitor(self) -> None:
+        self._cancel_prompt_wait()
         if self.monitor is not None:
             self.monitor.cancel()
             self.monitor = None
@@ -194,4 +245,4 @@ class HandsFreeDialog(tk.Toplevel):
         self.destroy()
 
 
-__all__ = ["HandsFreeDialog"]
+__all__ = ["HandsFreeDialog", "grade_spoken", "prompt_finished"]

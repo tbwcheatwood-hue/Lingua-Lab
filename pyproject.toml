@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lingua-lab"
-version = "0.3.0"
+version = "0.3.1"
 description = "Native desktop language tutor with offline practice and local models"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -31,8 +31,9 @@ dependencies = [
 # The default install is the core: Tk window, SQLite, FSRS deck I/O and JSON.
 # This extra exists so "core" can be requested explicitly and documented.
 core = ["fsrs>=6.0"]
-# Optional local text-to-speech. Models are never downloaded automatically;
-# see docs/SETUP.md for model and licence steps.
+# Optional local text-to-speech. Piper uses a model file you choose. Kokoro can
+# download its model on first use unless it is already cached; see
+# docs/SETUP.md for model and licence steps.
 tts = [
   "piper-tts>=1.2.0",
   "kokoro>=0.9.4",
@@ -91,7 +92,7 @@ include-package-data = false
 
 [tool.setuptools.data-files]
 "share/lingua-lab/decks" = ["decks/*.json"]
-"share/lingua-lab/docs" = ["docs/*.jpg", "docs/*.png"]
+"share/lingua-lab/docs" = ["docs/*.jpg", "docs/*.png", "docs/*.md"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"

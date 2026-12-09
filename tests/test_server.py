@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import pathlib
+import socket
 
 import pytest
 
 import server.api as api_module
 from core.scheduler import SM2Scheduler
 from server.api import CompanionAPI, CompanionError
-from server.app import MOBILE_HTML, create_app
+from server.app import CompanionServer, MOBILE_HTML, create_app
 
 pytest.importorskip("fastapi", reason="install the companion extra to test the HTTP surface")
 from fastapi.testclient import TestClient  # noqa: E402
@@ -29,19 +30,19 @@ def api(tmp_path, store, deck_catalog, clock, monkeypatch):
         "test",
     )
     (media / "line.wav").write_bytes(b"RIFF" + b"\x00" * 2000)
-    return CompanionAPI(store, deck_catalog, SM2Scheduler(), "4821", clock)
+    return CompanionAPI(store, deck_catalog, SM2Scheduler(), "482100", clock)
 
 
 def test_pin_is_required_and_checked(api):
-    assert api.check_token("4821")
-    assert api.check_token("Bearer 4821")
+    assert api.check_token("482100")
+    assert api.check_token("Bearer 482100")
     assert not api.check_token("1234")
     assert not api.check_token(None)
     assert not api.check_token("Bearer ")
     with pytest.raises(CompanionError):
         CompanionAPI(api.store, api.catalog, api.scheduler, "")
     with pytest.raises(CompanionError):
-        CompanionAPI(api.store, api.catalog, api.scheduler, "123")
+        CompanionAPI(api.store, api.catalog, api.scheduler, "12345")
 
 
 def test_due_cards_are_sorted_and_limited(api):
@@ -92,7 +93,7 @@ def test_http_surface_requires_the_pin_and_reviews(api):
     assert "Again" in MOBILE_HTML and "Show answer" in MOBILE_HTML
     assert "https://" not in MOBILE_HTML.split("<script>")[0]
 
-    headers = {"Authorization": "Bearer 4821"}
+    headers = {"Authorization": "Bearer 482100"}
     status = client.get("/api/status", headers=headers)
     assert status.status_code == 200 and status.json()["cards"] >= 10
     due = client.get("/api/due?limit=2", headers=headers).json()
@@ -103,4 +104,48 @@ def test_http_surface_requires_the_pin_and_reviews(api):
     assert bad.status_code == 400
     assert client.get("/api/audio/imp-media-1", headers=headers).status_code == 200
     assert client.get("/api/audio/unknown", headers=headers).status_code == 404
-    assert client.get("/api/audio/imp-media-1?token=4821").status_code == 200
+    assert client.get("/api/audio/imp-media-1?token=482100").status_code == 200
+
+
+def test_query_token_is_accepted_only_for_audio(api):
+    client = TestClient(create_app(api))
+    assert client.get("/api/status?token=482100").status_code == 401
+    assert client.get("/api/due?token=482100").status_code == 401
+    assert client.get("/api/audio/imp-media-1?token=482100").status_code == 200
+
+
+def test_repeated_wrong_pins_are_throttled(api):
+    client = TestClient(create_app(api))
+    wrong = {"Authorization": "Bearer wrong"}
+    for _ in range(5):
+        assert client.get("/api/status", headers=wrong).status_code == 401
+    assert client.get("/api/status", headers=wrong).status_code == 429
+
+
+def test_due_queue_uses_the_desktop_language(api):
+    spanish = CompanionAPI(
+        api.store,
+        api.catalog,
+        api.scheduler,
+        "482100",
+        api.clock,
+        language="Spanish (Latin America)",
+    )
+    rows = spanish.due(limit=60)
+    assert rows
+    assert all(row["language"] == "Spanish (Latin America)" for row in rows)
+
+
+def test_bind_failure_is_reported(api):
+    hold = socket.socket()
+    hold.bind(("127.0.0.1", 0))
+    hold.listen()
+    port = hold.getsockname()[1]
+    server = CompanionServer(api, port=port)
+    try:
+        with pytest.raises(RuntimeError):
+            server.start()
+        assert not server.running
+    finally:
+        server.stop()
+        hold.close()

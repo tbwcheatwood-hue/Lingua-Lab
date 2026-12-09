@@ -215,12 +215,24 @@ class MediaView:
 
     def stop(self) -> None:
         self.looping = False
-        if self.process is not None and self.process.poll() is None:
+        process, self.process = self.process, None
+        if process is None or process.poll() is not None:
+            return
+        try:
+            process.terminate()
+        except OSError:
+            pass
+        try:
+            process.wait(timeout=1.0)
+        except (subprocess.TimeoutExpired, OSError):
             try:
-                self.process.terminate()
+                process.kill()
             except OSError:
                 pass
-        self.process = None
+            try:
+                process.wait(timeout=0.5)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
 
     # -- preview and clipping ---------------------------------------------
     def preview_frame(self) -> None:
@@ -265,6 +277,9 @@ class MediaView:
         audio_path = folder / f"{stem}.wav"
         image_path = folder / f"{stem}.png"
         media = self.media_path
+        # Keep the deck that was active when the clip started, even if the
+        # learner switches language while ffmpeg runs.
+        language = self.app.active_language
         is_video = media.suffix.lower() not in (".mp3", ".wav", ".m4a", ".ogg", ".flac")
 
         def work():
@@ -287,7 +302,9 @@ class MediaView:
                 self.info.configure(
                     text="No translation subtitles are loaded, so the sentence is on both sides of the card."
                 )
-            added = self.app.add_card(front, cue.text, tag="media", audio=str(audio), image=str(image or ""))
+            added = self.app.add_card(
+                front, cue.text, tag="media", audio=str(audio), image=str(image or ""), language=language
+            )
             self.info.configure(
                 text=(
                     f"Added to the Imported deck with audio{' and image' if image else ''}."

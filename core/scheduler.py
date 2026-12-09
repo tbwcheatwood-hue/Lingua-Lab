@@ -177,10 +177,28 @@ class FSRSScheduler:
         self.name = f"FSRS (fsrs {found})" if found else "FSRS"
 
     def rate(self, state: CardState, rating: Rating, now: float) -> CardState:
-        from fsrs import Card
+        from fsrs import Card, State
         from fsrs import Rating as FsrsRating
 
-        card = Card.from_dict(state.raw) if state.raw else Card()
+        if state.raw:
+            card = Card.from_dict(state.raw)
+        elif state.reps > 0 or state.interval > 0:
+            # Keep the saved schedule when moving from SM-2 or the v0.1 ladder
+            # to FSRS. Without this seed FSRS treats the card as brand new and
+            # pulls a card due tomorrow back to a ten-minute learning step.
+            interval = max(1.0, state.interval or 1.0)
+            due = int(state.due or now)
+            last = int(state.last_review or (due - interval * DAY))
+            card = Card(
+                state=State.Review,
+                step=state.step,
+                stability=state.stability or interval,
+                difficulty=state.difficulty or 5.0,
+                due=datetime.fromtimestamp(due, tz=timezone.utc),
+                last_review=datetime.fromtimestamp(last, tz=timezone.utc),
+            )
+        else:
+            card = Card()
         reviewed, _log = self._impl.review_card(
             card,
             FsrsRating(int(rating)),

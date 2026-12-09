@@ -1,5 +1,6 @@
 """Optional LAN/mobile companion server (FastAPI + uvicorn)."""
 import threading
+import time
 
 from server.api import CompanionAPI, CompanionError
 
@@ -41,7 +42,7 @@ input{font:inherit;width:100%;padding:12px;border-radius:10px;border:1px solid #
 </div>
 <script>
 const $ = id => document.getElementById(id);
-let token = localStorage.getItem("lingua-pin") || "";
+let token = sessionStorage.getItem("lingua-pin") || "";
 let card = null;
 async function api(path, options = {}) {
   const response = await fetch(path, {...options, headers: {"Authorization": "Bearer " + token, "Content-Type": "application/json", ...(options.headers || {})}});
@@ -50,7 +51,7 @@ async function api(path, options = {}) {
   return response;
 }
 function showLogin(note = "") {
-  $("login").hidden = false; $("app").hidden = true; $("login-note").textContent = note; localStorage.removeItem("lingua-pin");
+  $("login").hidden = false; $("app").hidden = true; $("login-note").textContent = note; sessionStorage.removeItem("lingua-pin");
   token = "";
 }
 async function loadDue() {
@@ -74,7 +75,7 @@ async function rate(rating) {
 }
 $("enter").onclick = async () => {
   token = $("pin").value.trim();
-  try { await api("/api/status"); localStorage.setItem("lingua-pin", token); $("login").hidden = true; $("app").hidden = false; loadDue(); }
+  try { await api("/api/status"); sessionStorage.setItem("lingua-pin", token); $("login").hidden = true; $("app").hidden = false; loadDue(); }
   catch (error) { $("login-note").textContent = "Could not open. Check the PIN and the address."; }
 };
 $("reveal").onclick = () => { $("back").hidden = false; $("ratings").hidden = false; $("reveal").hidden = true; };
@@ -94,11 +95,26 @@ def create_app(api: CompanionAPI):
         raise RuntimeError("The companion server needs FastAPI and uvicorn: pip install .[companion]") from exc
 
     app = FastAPI(title="Lingua Lab companion", docs_url=None, redoc_url=None, openapi_url=None)
+    failures: dict[str, list[float]] = {}
+    failure_lock = threading.Lock()
 
-    def require(request: Request) -> None:
-        value = request.headers.get("authorization") or request.query_params.get("token")
+    def require(request: Request, allow_query: bool = False) -> None:
+        value = request.headers.get("authorization")
+        if not value and allow_query:
+            value = request.query_params.get("token")
+        host = request.client.host if request.client else "unknown"
+        now = time.monotonic()
+        with failure_lock:
+            recent = [stamp for stamp in failures.get(host, []) if now - stamp < 60]
+            failures[host] = recent
+            if len(recent) >= 5:
+                raise HTTPException(status_code=429, detail="Too many PIN attempts. Wait one minute.")
         if not api.check_token(value):
+            with failure_lock:
+                failures.setdefault(host, []).append(now)
             raise HTTPException(status_code=401, detail="PIN required")
+        with failure_lock:
+            failures.pop(host, None)
 
     @app.get("/", response_class=HTMLResponse)
     def home():
@@ -124,7 +140,7 @@ def create_app(api: CompanionAPI):
 
     @app.get("/api/audio/{card_id}")
     def audio(card_id: str, request: Request):
-        require(request)
+        require(request, allow_query=True)
         path = api.audio_for(card_id)
         if path is None:
             raise HTTPException(status_code=404, detail="no audio for that card")
@@ -142,6 +158,7 @@ class CompanionServer:
         self.port = int(port)
         self._server = None
         self._thread: threading.Thread | None = None
+        self._ready = threading.Event()
         self.error = ""
 
     @property
@@ -158,16 +175,28 @@ class CompanionServer:
         app = create_app(self.api)
         config = uvicorn.Config(app, host=self.host, port=self.port, log_level="warning", access_log=False)
         self._server = uvicorn.Server(config)
+        self._ready.clear()
+        self.error = ""
 
         def run() -> None:
             try:
                 self._server.run()
-            except Exception as exc:  # noqa: BLE001 - surfaced in the window
-                self.error = str(exc)
+            except BaseException as exc:  # noqa: BLE001 - surfaced in the window
+                self.error = str(exc) or "The server stopped before it was ready."
+            finally:
+                self._ready.set()
 
         self._thread = threading.Thread(target=run, name="lingua-companion", daemon=True)
         self._thread.start()
-        return f"http://{self.host}:{self.port}/"
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if self._server.started:
+                return f"http://{self.host}:{self.port}/"
+            if self._ready.is_set():
+                break
+            time.sleep(0.05)
+        self.stop()
+        raise RuntimeError(self.error or f"The server could not listen on {self.host}:{self.port}.")
 
     def stop(self) -> None:
         if self._server is not None:

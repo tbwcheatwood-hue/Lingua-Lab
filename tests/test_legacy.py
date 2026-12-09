@@ -96,6 +96,13 @@ def test_broken_json_is_a_clear_error(tmp_path, store, deck_catalog):
         import_v01(store, deck_catalog, path)
 
 
+def test_non_object_cards_and_scores_are_clear_errors(tmp_path, store, deck_catalog):
+    for payload in ({"cards": [1]}, {"scores": [1]}):
+        path = write_profile(tmp_path / "progress.json", payload)
+        with pytest.raises(LegacyError):
+            import_v01(store, deck_catalog, path)
+
+
 def test_old_interval_ladder_is_kept(tmp_path, store, deck_catalog, clock):
     # A step of 3 in v0.1 means a 4-day interval; the import keeps both.
     path = write_profile(

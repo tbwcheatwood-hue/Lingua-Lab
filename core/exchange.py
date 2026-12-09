@@ -55,6 +55,7 @@ class PreviewRow:
     back: str
     status: str  # ok | invalid | duplicate
     reason: str = ""
+    tags: tuple[str, ...] = ()
 
 
 @dataclass
@@ -328,6 +329,8 @@ def anki_notes(path: Path | str) -> tuple[list[tuple[str, str, list[str]]], list
         if total > MAX_ARCHIVE_BYTES:
             raise ImportError("The Anki archive expands to an unsafe size.")
         names = {info.filename: info for info in infos}
+        if any(name.isdigit() or name == "media" for name in names):
+            warnings.append("media files in the Anki archive are not imported")
         entry = next(
             (name for name in ("collection.anki21b", "collection.anki21", "collection.anki2", "collection.anki") if name in names),
             None,
@@ -356,8 +359,15 @@ def anki_notes(path: Path | str) -> tuple[list[tuple[str, str, list[str]]], list
             notes = []
             for row in rows:
                 fields = str(row["flds"] or "").split("\x1f")
-                front = strip_html(fields[0]) if fields else ""
-                back = strip_html(fields[1]) if len(fields) > 1 else ""
+                model = models.get(str(row["mid"]), {})
+                field_names = [str(field.get("name") or "").casefold() for field in model.get("flds", [])]
+                front_index = next((i for i, name in enumerate(field_names) if name in FRONT_NAMES), 0)
+                back_index = next(
+                    (i for i, name in enumerate(field_names) if i != front_index and name in BACK_NAMES),
+                    1 if len(fields) > 1 else 0,
+                )
+                front = strip_html(fields[front_index]) if front_index < len(fields) else ""
+                back = strip_html(fields[back_index]) if back_index < len(fields) else ""
                 if not front or not back:
                     warnings.append(f"note {row['id']} has an empty front or back and was skipped")
                     continue
@@ -394,14 +404,14 @@ def preview_apkg(path: Path | str, existing=()) -> ImportPreview:
     known = _existing_pairs(existing)
     seen: set[tuple[str, str]] = set()
     rows: list[PreviewRow] = []
-    for index, (front, back, _tags) in enumerate(notes):
+    for index, (front, back, tags) in enumerate(notes):
         key = (_normal(front), _normal(back))
         if key in known:
-            rows.append(PreviewRow(index + 1, front, back, "duplicate", "already in this deck"))
+            rows.append(PreviewRow(index + 1, front, back, "duplicate", "already in this deck", tuple(tags)))
         elif key in seen:
-            rows.append(PreviewRow(index + 1, front, back, "duplicate", "repeated in this archive"))
+            rows.append(PreviewRow(index + 1, front, back, "duplicate", "repeated in this archive", tuple(tags)))
         else:
-            rows.append(PreviewRow(index + 1, front, back, "ok"))
+            rows.append(PreviewRow(index + 1, front, back, "ok", tags=tuple(tags)))
         seen.add(key)
     return ImportPreview(
         kind="apkg",
@@ -447,7 +457,7 @@ def commit_import(
             "front": row.front,
             "back": row.back,
             "accept": [],
-            "tags": list(tags or ["imported"]),
+            "tags": list(tags) if tags is not None else list(row.tags or ("imported",)),
         }
         for row in rows
     ]
@@ -482,6 +492,9 @@ def deck_json(catalog: DeckCatalog, language: str, extra: list[Card] | None = No
                     "back": card.back,
                     "accept": list(card.accept),
                     "tags": list(card.tags),
+                    **({"cloze": card.cloze} if card.cloze else {}),
+                    **({"audio": card.audio} if card.audio else {}),
+                    **({"image": card.image} if card.image else {}),
                 }
                 for card in topic.cards
             ],
@@ -494,7 +507,16 @@ def deck_json(catalog: DeckCatalog, language: str, extra: list[Card] | None = No
                 "id": "imported",
                 "name": "Imported",
                 "cards": [
-                    {"id": card.id, "front": card.front, "back": card.back, "accept": list(card.accept), "tags": list(card.tags)}
+                    {
+                        "id": card.id,
+                        "front": card.front,
+                        "back": card.back,
+                        "accept": list(card.accept),
+                        "tags": list(card.tags),
+                        **({"cloze": card.cloze} if card.cloze else {}),
+                        **({"audio": card.audio} if card.audio else {}),
+                        **({"image": card.image} if card.image else {}),
+                    }
                     for card in extra
                 ],
             }
@@ -523,27 +545,36 @@ def deck_csv(session, language: str) -> str:
 
 def progress_json(store: Storage, catalog: DeckCatalog, language: str | None = None) -> dict:
     states = store.states(language=language) if language else store.states()
-    events = store.review_events(limit=20_000)
-    if language:
-        events = [event for event in events if event["language"] == language]
+    limit = 20_000
+    events = store.review_events(limit=limit, language=language)
+    total = store.review_count(language)
+    imported = {item["card_id"]: item for item in store.imported_cards()}
     cards = []
     for card_id, state in sorted(states.items()):
         card = catalog.card(card_id)
+        extra = imported.get(card_id, {})
         cards.append(
             {
                 "card_id": card_id,
                 "deck_id": state["deck_id"],
                 "language": state["language"],
-                "front": card.front if card else "",
-                "back": card.back if card else "",
+                "front": card.front if card else extra.get("front", ""),
+                "back": card.back if card else extra.get("back", ""),
                 "due": state["due"],
                 "due_iso": _iso(state["due"]),
                 "interval": state["interval"],
                 "reps": state["reps"],
                 "lapses": state["lapses"],
                 "scheduler": state["scheduler"],
+                **({"audio": extra["audio"]} if extra.get("audio") else {}),
+                **({"image": extra["image"]} if extra.get("image") else {}),
             }
         )
+    word_status = {}
+    for name in sorted({*catalog.languages(), *(state["language"] for state in states.values())}):
+        statuses = store.word_statuses(name)
+        if statuses:
+            word_status[name] = statuses
     quizzes = [
         {"language": key[0], "topic": key[1], "best": value["best"], "attempts": value["attempts"]}
         for key, value in sorted(store.quiz_scores(language).items())
@@ -556,6 +587,13 @@ def progress_json(store: Storage, catalog: DeckCatalog, language: str | None = N
         "cards": cards,
         "quizzes": quizzes,
         "settings": settings,
+        "word_status": word_status,
+        "counters": store.legacy_counters(),
+        "texts": store.texts(),
+        "media": store.media_files(),
+        "reviews_exported": len(events),
+        "reviews_total": total,
+        "reviews_truncated": total > len(events),
         "reviews": [
             {
                 "card_id": event["card_id"],
@@ -574,9 +612,7 @@ def progress_csv(store: Storage, language: str | None = None) -> str:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(["card_id", "language", "rating", "reviewed_at", "local_day", "interval", "next_due"])
-    for event in store.review_events(limit=20_000):
-        if language and event["language"] != language:
-            continue
+    for event in store.review_events(limit=20_000, language=language):
         writer.writerow(
             [
                 event["card_id"],
@@ -641,6 +677,10 @@ def create_backup(store: Storage, catalog: DeckCatalog, destination_dir: Path | 
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr(MANIFEST_NAME, json.dumps(manifest, indent=2))
             archive.write(db_copy, BACKUP_NAME)
+        try:
+            os.chmod(partial, 0o600)
+        except OSError:
+            pass
         partial.replace(target)
     return target
 
@@ -674,7 +714,16 @@ def inspect_backup(path: Path | str) -> BackupInfo:
             raise BackupError("This backup was made by an unsupported Lingua Lab version.")
         if int(manifest.get("database_schema", 0)) > SCHEMA_VERSION:
             raise BackupError("This backup needs a newer version of Lingua Lab.")
-        for item in manifest.get("files", []):
+        files = manifest.get("files")
+        if not isinstance(files, list) or not any(
+            isinstance(item, dict) and item.get("name") == BACKUP_NAME for item in files
+        ):
+            raise BackupError("The backup manifest has no database file.")
+        if BACKUP_NAME not in archive.namelist():
+            raise BackupError("The backup archive has no database file.")
+        for item in files:
+            if not isinstance(item, dict):
+                raise BackupError("The backup manifest has an invalid file entry.")
             name = item.get("name", "")
             if name not in archive.namelist():
                 raise BackupError(f"The backup is missing {name}.")
@@ -694,9 +743,15 @@ def restore_backup(path: Path | str, target_db: Path | str, clock=time.time) -> 
     target.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(info.path) as archive:
         data = archive.read(BACKUP_NAME)
-    with tempfile.TemporaryDirectory(prefix="lingua-restore-") as folder:
-        staged = Path(folder) / BACKUP_NAME
+    # Stage next to the target. /tmp and the user data directory can be on
+    # different filesystems, where os.replace() fails with EXDEV.
+    staged = target.with_name(f"{target.name}.restore-{os.getpid()}.tmp")
+    try:
         staged.write_bytes(data)
+        try:
+            os.chmod(staged, 0o600)
+        except OSError:
+            pass
         conn = sqlite3.connect(f"file:{staged}?mode=ro&immutable=1", uri=True)
         try:
             result = conn.execute("PRAGMA integrity_check").fetchone()
@@ -713,6 +768,9 @@ def restore_backup(path: Path | str, target_db: Path | str, clock=time.time) -> 
             stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(clock()))
             shutil.copy2(target, target.with_name(f"{target.stem}.pre-restore-{stamp}{target.suffix}"))
         os.replace(staged, target)
+    finally:
+        if staged.exists():
+            staged.unlink()
     return info
 
 

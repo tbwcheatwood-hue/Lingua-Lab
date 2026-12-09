@@ -226,8 +226,12 @@ def test_transcription_with_a_mock_model(tmp_path, monkeypatch):
         text = " Quiero un café "
 
     class FakeModel:
+        calls = []
+
         def __init__(self, *args, **kwargs):
             self.args = args
+            self.kwargs = kwargs
+            FakeModel.calls.append(kwargs)
 
         def transcribe(self, path, language=None, vad_filter=False):
             return [Segment()], {"language": language}
@@ -241,6 +245,7 @@ def test_transcription_with_a_mock_model(tmp_path, monkeypatch):
     result = service.transcribe(audio, "es-419")
     assert result.ok and result.text == "Quiero un café"
     assert result.engine == "faster-whisper"
+    assert FakeModel.calls[-1]["local_files_only"] is True
 
 
 def test_transcription_failure_is_reported(tmp_path, monkeypatch):
@@ -257,6 +262,43 @@ def test_transcription_failure_is_reported(tmp_path, monkeypatch):
     result = service.transcribe(audio, "es")
     assert not result.ok
     assert "could not load" in result.message
+
+
+def test_older_faster_whisper_cannot_silently_download(tmp_path, monkeypatch):
+    class OldModel:
+        def __init__(self, model_name, device="cpu", compute_type="int8"):
+            raise AssertionError("a model name must not be opened without offline support")
+
+    module = types.ModuleType("faster_whisper")
+    module.WhisperModel = OldModel
+    monkeypatch.setitem(sys.modules, "faster_whisper", module)
+    service = SpeechService(SpeechConfig(stt_model="tiny"), cache_dir=tmp_path, which=lambda name: None)
+    audio = tmp_path / "line.wav"
+    audio.write_bytes(WAV)
+    result = service.transcribe(audio, "es")
+    assert not result.ok
+    assert "cannot prove" in result.message
+
+
+def test_recorder_uses_platform_audio_input(tmp_path, monkeypatch):
+    import engine.speech as speech_module
+
+    service = SpeechService(
+        SpeechConfig(input_device="2"), cache_dir=tmp_path, which=which_for("ffmpeg")
+    )
+    monkeypatch.setattr(speech_module.sys, "platform", "darwin")
+    command, name = service.recorder_command(tmp_path / "a.wav")
+    assert name == "ffmpeg"
+    assert "avfoundation" in command and ":2" in command
+
+    service.config.input_device = "Microphone"
+    monkeypatch.setattr(speech_module.sys, "platform", "win32")
+    command, _ = service.recorder_command(tmp_path / "b.wav")
+    assert "dshow" in command and "audio=Microphone" in command
+
+    service.config.input_device = ""
+    command, _ = service.recorder_command(tmp_path / "c.wav")
+    assert command is None
 
 
 def test_transcription_without_an_engine_is_a_message(tmp_path):

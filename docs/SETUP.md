@@ -33,14 +33,14 @@ Structured replies are requested where the server supports them: `response_forma
 
 ## Speech (optional)
 
-Speech is only used when you install a local engine and choose a model. The app never downloads a model and never sends audio anywhere.
+Speech is only used when you install a local engine and choose a model. The app never sends audio anywhere. Piper and whisper.cpp use model files you choose. faster-whisper and Kokoro can download a model on first use unless a local model or cached copy is available. For an offline-only setup, point them at local files.
 
 ### Text to speech
 
 | Engine | Install | Notes |
 | --- | --- | --- |
 | Piper | `pip install piper-tts` | Choose a voice `.onnx` file from the Piper voices collection. The binary and the model must both exist; point **Piper model** at the `.onnx` file. Piper (piper1-gpl) is GPL-3.0; each voice file has its own license, often CC BY 4.0 or public domain. Check the voice card before you redistribute audio. |
-| Kokoro | `pip install kokoro soundfile` | Apache-2.0 code. Voices are separate weight files with their own terms. Set a voice such as `af_heart` in **Kokoro voice**. |
+| Kokoro | `pip install kokoro soundfile` | Apache-2.0 code. Voices are separate weight files with their own terms. Set a voice such as `af_heart` in **Kokoro voice**. Kokoro can download its model and voice from Hugging Face on first use unless they are cached. |
 | System voice | `sudo apt install espeak-ng` | espeak-ng is GPL-3.0. It is the fallback and works offline for every bundled locale. |
 
 Playback needs one of `paplay`, `aplay` or `ffplay`. Both normal and 0.75× speed are available; the speed is part of the cache key, so the two files never collide. Generated audio is cached in the user cache directory (`~/.cache/LinguaLab/speech` on Linux). The limit defaults to 200 MB, oldest files are removed first, and **Clear audio cache** removes all generated audio.

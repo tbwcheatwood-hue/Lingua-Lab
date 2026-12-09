@@ -2,7 +2,7 @@
 
 A native desktop language study suite for Linux, Windows and macOS. It opens in its own Tk window, not a browser. Offline practice, the reader, the conjugation trainer and the companion server need no model. Local AI, neural speech, subtitles and transcription are optional and named when absent.
 
-**Version 0.3.0** is the nine-phase upgrade of the v0.2 desktop tutor: a package split that keeps the native window, versioned JSON decks, SQLite with FSRS/SM-2, offline dictionaries and frequency badges, a phoneme and waveform layer, hands-free drills, a conjugation trainer, i+1 stories, an immersion reader, subtitle sentence mining, and an opt-in phone companion server.
+**Version 0.3.1** is the nine-phase upgrade of the v0.2 desktop tutor: a package split that keeps the native window, versioned JSON decks, SQLite with FSRS/SM-2, offline dictionaries and frequency badges, a phoneme and waveform layer, hands-free drills, a conjugation trainer, i+1 stories, an immersion reader, subtitle sentence mining, and an opt-in phone companion server.
 
 ## Screenshots
 
@@ -64,9 +64,11 @@ python3 lingua_lab.py
 
 The launchers change into their own folder, so spaces in the path are safe. On macOS, run `chmod +x Launch-Lingua-Lab.command` if extraction lost the executable bit.
 
-Install extras for the features you want. The brackets must be quoted in most shells:
+Install extras for the features you want. Use a virtual environment so the system Python stays untouched. The brackets must be quoted in most shells:
 
 ```bash
+python3 -m venv .venv
+. .venv/bin/activate
 python3 -m pip install -e ".[speech,media,companion,anki,dev]"
 ```
 
@@ -79,7 +81,7 @@ python3 -m pip install -e ".[speech,media,companion,anki,dev]"
 | `anki` | `zstandard` | Newer compressed Anki archives |
 | `dev` | `pytest`, `ruff`, `build`, `httpx` | Tests and packaging |
 
-`tts`, `stt` and `ai-speech` stay as narrower aliases. ffmpeg/ffplay and `espeak-ng` are OS packages, not pip packages. Models are never downloaded by the app; setup and licences are in [docs/SETUP.md](docs/SETUP.md).
+`tts`, `stt` and `ai-speech` stay as narrower aliases. ffmpeg/ffplay and `espeak-ng` are OS packages, not pip packages. Piper and whisper.cpp use model files you choose. faster-whisper and Kokoro can download a model on first use unless you point them at a local model. Setup and licences are in [docs/SETUP.md](docs/SETUP.md).
 
 ## Practice
 
@@ -183,7 +185,7 @@ Piper, Kokoro or a system `espeak-ng` voice provides local TTS with 1.0×/0.75×
 The phone page lets you review due cards while the desktop stays open. In **04 Connection → Companion server**:
 
 1. Enter a host and port. `127.0.0.1` is loopback only; use your LAN or Tailscale IP (or `0.0.0.0`) to reach it from another device.
-2. Click **Generate** for a 6-digit PIN, or type one of at least 4 characters. The PIN is kept in memory, not written to the database.
+2. Click **Generate** for a 6-digit PIN, or type one of at least 6 characters. The PIN is kept in memory, not written to the database.
 3. Click **Start server**. The app prints `http://host:port/`; open it on the phone, enter the PIN and review.
 
 The server has no index page assets and no CDN: mobile HTML, CSS and JavaScript are inline. Requests go to `/api/status`, `/api/due`, `/api/review` and `/api/audio/<id>` and require `Authorization: Bearer <PIN>` or `?token=<PIN>` for audio. Each thread uses its own SQLite connection; a process-wide lock serialises transactions, and WAL lets reads continue during a write. A phone review and a desktop review can therefore run at the same time without joining each other's transaction. Press **Stop** to end the thread; closing the window does that too.
@@ -254,22 +256,24 @@ Window tests need a display; CI uses `xvfb-run` on Linux and `LINGUA_GUI_TEST=1`
 
 Verified on the build machine (Linux, Python 3.14.4, Tk 8.6, Wayland session with `DISPLAY=:0`):
 
-- **`python -m pytest` — 156 passed, 1 skipped** in 37.0 s. The skip is the deliberate “fsrs is installed” case in `tests/test_scheduler.py`; the SM-2 fallback path is covered by the Debian package, which does not install fsrs.
+- **`python -m pytest` — 187 passed, 1 skipped** in 54.0 s. The skip is the deliberate “fsrs is installed” case in `tests/test_scheduler.py`; the SM-2 fallback path is covered by the Debian package, which does not install fsrs.
 - New coverage: FSRS/SM-2 ratings and lapses, schema v2 migration and WAL, concurrent review writes from a desktop and phone thread (separate connections, no lost events), known-word tracking, dictionary packs (JSON, StarDict, SQLite), frequency tiers, conjugation checking, the offline story fallback, phoneme scoring and VAD fallbacks, reader import/comprehension/position, subtitle parsing, ffmpeg clip and frame, companion auth/due/review/audio and HTTP errors, and window workflows for lookup, reader, conjugation, stories, media and server controls.
 - **Core-only boot:** in a fresh venv with none of `fsrs`, `fastapi`, `uvicorn`, `faster_whisper`, Piper or Kokoro installed, `server.api` and `server.app` imported, the window opened with Spanish, showed the SM-2 label, listed all eight tabs, and closed cleanly. The companion test module uses `importorskip`, so it skips itself when FastAPI is absent.
 - **Real companion server:** started uvicorn on an ephemeral loopback port, fetched three due cards and the mobile page with a PIN, refused a request without one, and stopped the thread. The page has no external CDN.
-- **`packaging/build-deb.sh` and `verify-deb.sh` — OK**: `lingua-lab_0.3.0_all.deb`, 12 decks and 144 cards, launch from a path with spaces, shortcut install/idempotence/removal, and a window that opens Spanish and reveals a card.
+- **`packaging/build-deb.sh` and `verify-deb.sh` — OK**: `lingua-lab_0.3.1_all.deb`, 12 decks and 144 cards, launch from a path with spaces, shortcut install/idempotence/removal, and a window that opens Spanish and reveals a card.
+- **CI and release:** the GitHub CI matrix and the `v0.3.1` release workflow publish the package and checksum; both assets are downloaded and checksum-verified before this is called complete.
 
 Not verified here, and not claimed as passing:
 
 - Windows and macOS launchers and windows. They are included but this machine cannot run them.
-- The GitHub CI matrix and the tag release workflow. The v0.3.0 package and checksum are published from the tag.
 - Real LM Studio, Ollama or llama.cpp replies; providers are tested against local fake servers.
 - Real Piper, Kokoro, whisper.cpp or silero-vad audio, and no microphone or speaker was used. Speech, VAD and phoneme paths are tested with mocked or absent engines; `ffmpeg` clip and frame generation ran for real.
 - Real EPUB files beyond the generated test fixtures, and no subtitle/media file from the wild.
 - Screenshots, as explained above.
 
-## What shipped in 0.3.0
+## What shipped in 0.3.1
+
+- **Reliability fixes:** backup restore works across filesystems, same-card reviews are serialised, exports report truncation and keep imported media, closing the window stops media and speech, hands-free accepts stored alternatives and phonemes, EPUB and subtitle input are bounded and decoded correctly, and companion authentication/bind reporting are stricter. The install command uses an expanding wildcard.
 
 - **Optional extras and packaging:** `core`, `speech`, `media`, `companion`, `dev` (plus legacy aliases), a `server` package in the Debian build, recommended ffmpeg/espeak/FastAPI packages, and a CI install that includes the companion tools.
 - **Data:** schema v2 with WAL, known-word status, texts and media, audio/image on imported cards, and a shared connection safe across the window and server threads.

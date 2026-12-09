@@ -11,14 +11,17 @@ from __future__ import annotations
 import hashlib
 import importlib
 import importlib.metadata
+import inspect
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
-from dataclasses import asdict, dataclass, field
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from core.paths import speech_cache_dir
@@ -122,6 +125,29 @@ def _version(module: str, fallback: str = "") -> str:
         return fallback
 
 
+@contextmanager
+def _offline_huggingface():
+    """Make Hugging Face lookups cache-only, then restore the process state."""
+    try:
+        from huggingface_hub import constants as hf_constants
+    except ImportError:
+        raise SpeechError(
+            "This engine needs huggingface_hub and cached model files; automatic downloads are disabled."
+        ) from None
+    old_constant = getattr(hf_constants, "HF_HUB_OFFLINE", False)
+    old_env = os.environ.get("HF_HUB_OFFLINE")
+    hf_constants.HF_HUB_OFFLINE = True
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    try:
+        yield
+    finally:
+        hf_constants.HF_HUB_OFFLINE = old_constant
+        if old_env is None:
+            os.environ.pop("HF_HUB_OFFLINE", None)
+        else:
+            os.environ["HF_HUB_OFFLINE"] = old_env
+
+
 class _Backend:
     name = ""
 
@@ -194,6 +220,7 @@ class KokoroBackend(_Backend):
     def __init__(self, voice: str) -> None:
         self.voice = voice or "af_heart"
         self._pipeline = None
+        self._language = None
 
     def _module(self):
         try:
@@ -201,12 +228,30 @@ class KokoroBackend(_Backend):
         except Exception:  # noqa: BLE001
             return None
 
+    def _cached(self) -> bool:
+        """True only when the model and selected voice are already on disk."""
+        try:
+            from huggingface_hub import try_to_load_from_cache
+        except ImportError:
+            return False
+        repo = "hexgrad/Kokoro-82M"
+        for name in ("config.json", "kokoro-v1_0.pth", f"voices/{self.voice}.pt"):
+            try:
+                found = try_to_load_from_cache(repo_id=repo, filename=name)
+            except Exception:  # noqa: BLE001 - cache backend differences
+                return False
+            if not isinstance(found, str):
+                return False
+        return True
+
     def available(self) -> bool:
-        return self._module() is not None
+        return self._module() is not None and self._cached()
 
     def detail(self) -> str:
         if self._module() is None:
             return "Kokoro is not installed (pip install kokoro)."
+        if not self._cached():
+            return "Kokoro is installed but its model and voice files are not cached; automatic downloads are disabled."
         return f"Kokoro is ready with voice {self.voice}."
 
     def version(self) -> str:
@@ -222,12 +267,17 @@ class KokoroBackend(_Backend):
         except ImportError:
             raise SpeechError("Kokoro needs the numpy and soundfile packages for audio output.") from None
         try:
-            if self._pipeline is None:
-                language = (locale or "en").split("-")[0]
-                self._pipeline = module.KPipeline(lang_code=language)
-            chunks = []
-            for _gs, _ps, audio in self._pipeline(text, voice=self.voice, speed=speed):
-                chunks.append(audio)
+            language = (locale or "en").split("-")[0]
+            # Kokoro loads weights and voice files from Hugging Face on first
+            # use, including lazily on the call. Keep the whole operation
+            # cache-only so a missing file is an error, not a download.
+            with _offline_huggingface():
+                if self._pipeline is None or self._language != language:
+                    self._pipeline = module.KPipeline(lang_code=language)
+                    self._language = language
+                chunks = []
+                for _gs, _ps, audio in self._pipeline(text, voice=self.voice, speed=speed):
+                    chunks.append(audio)
             if not chunks:
                 raise SpeechError("Kokoro returned no audio.")
             data = chunks[0] if len(chunks) == 1 else __import__("numpy").concatenate(chunks)
@@ -235,7 +285,10 @@ class KokoroBackend(_Backend):
         except SpeechError:
             raise
         except Exception as exc:  # noqa: BLE001 - model loading can fail in many ways
-            raise SpeechError(f"Kokoro could not speak that text: {exc}") from None
+            raise SpeechError(
+                "Kokoro needs its model and voice files cached locally. "
+                f"Automatic downloads are disabled: {str(exc)[:160]}"
+            ) from None
 
 
 class SystemVoiceBackend(_Backend):
@@ -325,17 +378,23 @@ class SpeechService:
         return None
 
     def recorder_command(self, path: Path) -> tuple[list[str] | None, str]:
-        if self.which("arecord"):
+        if sys.platform.startswith("linux") and self.which("arecord"):
             cmd = [self.which("arecord"), "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav"]
             if self.config.input_device:
                 cmd += ["-D", self.config.input_device]
             return [*cmd, str(path)], "arecord"
         if self.which("ffmpeg"):
             cmd = [self.which("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y"]
-            if self.config.input_device:
-                cmd += ["-f", "pulse", "-i", self.config.input_device]
+            device = self.config.input_device.strip()
+            if sys.platform == "darwin":
+                # avfoundation uses :<audio-index>; :0 is the default device.
+                cmd += ["-f", "avfoundation", "-i", f":{device or '0'}"]
+            elif sys.platform.startswith("win"):
+                if not device:
+                    return None, "Set a DirectShow input device before recording on Windows."
+                cmd += ["-f", "dshow", "-i", f"audio={device}"]
             else:
-                cmd += ["-f", "pulse", "-i", "default"]
+                cmd += ["-f", "pulse", "-i", device or "default"]
             return [*cmd, "-ac", "1", "-ar", "16000", str(path)], "ffmpeg"
         return None, ""
 
@@ -381,7 +440,7 @@ class SpeechService:
             recorder_detail=(
                 f"Recording is ready through {recorder_name}. Press M to start and stop."
                 if recorder_cmd
-                else "No microphone recorder found (arecord or ffmpeg)."
+                else "No microphone recorder found for this platform."
             ),
             cache_mb=self.cache_size_mb(),
         )
@@ -536,7 +595,7 @@ class SpeechService:
         command, name = self.recorder_command(path)
         if command is None:
             path.unlink(missing_ok=True)
-            raise SpeechError("No microphone recorder found (arecord or ffmpeg).")
+            raise SpeechError("No microphone recorder found for this platform.")
         try:
             process = self.popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         except OSError as exc:
@@ -612,11 +671,28 @@ class SpeechService:
             from faster_whisper import WhisperModel
         except Exception:  # noqa: BLE001
             raise SpeechError("faster-whisper is not installed.") from None
-        model_name = self.config.stt_model or "base"
+        model_name = self.config.stt_model.strip() or "base"
+        options = {"device": "cpu", "compute_type": "int8"}
         try:
-            model = WhisperModel(model_name, device="cpu", compute_type="int8")
+            parameters = inspect.signature(WhisperModel).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        supports_offline = "local_files_only" in parameters or any(
+            item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values()
+        )
+        if supports_offline:
+            options["local_files_only"] = True
+        elif not Path(model_name).expanduser().is_dir():
+            raise SpeechError(
+                "This faster-whisper version cannot prove that a model name is local. "
+                "Choose a local model folder instead; automatic downloads are disabled."
+            )
+        try:
+            model = WhisperModel(model_name, **options)
         except Exception as exc:  # noqa: BLE001
-            raise SpeechError(f"The speech model “{model_name}” could not load: {exc}") from None
+            raise SpeechError(
+                f"The speech model “{model_name}” could not load from local files: {exc}"
+            ) from None
         language = (locale or "").split("-")[0] or None
         try:
             segments, _info = model.transcribe(str(path), language=language, vad_filter=True)

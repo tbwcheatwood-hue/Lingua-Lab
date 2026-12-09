@@ -102,12 +102,18 @@ def import_v01(
         raise LegacyError(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(raw, dict):
         raise LegacyError(f"{path} does not contain a JSON object.")
+    cards_value = raw.get("cards")
+    if cards_value is not None and not isinstance(cards_value, dict):
+        raise LegacyError(f"{path} has a cards value that is not an object.")
+    scores_value = raw.get("scores")
+    if scores_value is not None and not isinstance(scores_value, dict):
+        raise LegacyError(f"{path} has a scores value that is not an object.")
 
     index = _card_index(catalog)
     states: list[dict] = []
     skipped = 0
     languages: set[str] = set()
-    for language, topics in (raw.get("cards") or {}).items():
+    for language, topics in (cards_value or {}).items():
         if not isinstance(topics, dict):
             skipped += 1
             continue
@@ -145,7 +151,7 @@ def import_v01(
                 languages.add(language)
 
     quizzes: list[tuple[str, str, int]] = []
-    for language, topics in (raw.get("scores") or {}).items():
+    for language, topics in (scores_value or {}).items():
         if not isinstance(topics, dict):
             continue
         for topic, best in topics.items():
