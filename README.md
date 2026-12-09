@@ -2,7 +2,7 @@
 
 A native desktop language study suite for Linux, Windows and macOS. It opens in its own Tk window, not a browser. Offline practice, the reader, the conjugation trainer and the companion server need no model. Local AI, neural speech, subtitles and transcription are optional and named when absent.
 
-**Version 0.3.1** is the nine-phase upgrade of the v0.2 desktop tutor: a package split that keeps the native window, versioned JSON decks, SQLite with FSRS/SM-2, offline dictionaries and frequency badges, a phoneme and waveform layer, hands-free drills, a conjugation trainer, i+1 stories, an immersion reader, subtitle sentence mining, and an opt-in phone companion server.
+**Version 0.3.2** is the nine-phase upgrade of the v0.2 desktop tutor: a package split that keeps the native window, versioned JSON decks, SQLite with FSRS/SM-2, offline dictionaries and frequency badges, a phoneme and waveform layer, hands-free drills, a conjugation trainer, i+1 stories, an immersion reader, subtitle sentence mining, and an opt-in phone companion server.
 
 ## Screenshots
 
@@ -260,8 +260,8 @@ Verified on the build machine (Linux, Python 3.14.4, Tk 8.6, Wayland session wit
 - New coverage: FSRS/SM-2 ratings and lapses, schema v2 migration and WAL, concurrent review writes from a desktop and phone thread (separate connections, no lost events), known-word tracking, dictionary packs (JSON, StarDict, SQLite), frequency tiers, conjugation checking, the offline story fallback, phoneme scoring and VAD fallbacks, reader import/comprehension/position, subtitle parsing, ffmpeg clip and frame, companion auth/due/review/audio and HTTP errors, and window workflows for lookup, reader, conjugation, stories, media and server controls.
 - **Core-only boot:** in a fresh venv with none of `fsrs`, `fastapi`, `uvicorn`, `faster_whisper`, Piper or Kokoro installed, `server.api` and `server.app` imported, the window opened with Spanish, showed the SM-2 label, listed all eight tabs, and closed cleanly. The companion test module uses `importorskip`, so it skips itself when FastAPI is absent.
 - **Real companion server:** started uvicorn on an ephemeral loopback port, fetched three due cards and the mobile page with a PIN, refused a request without one, and stopped the thread. The page has no external CDN.
-- **`packaging/build-deb.sh` and `verify-deb.sh` — OK**: `lingua-lab_0.3.1_all.deb`, 12 decks and 144 cards, launch from a path with spaces, shortcut install/idempotence/removal, and a window that opens Spanish and reveals a card.
-- **CI and release:** the GitHub CI matrix and the `v0.3.1` release workflow publish the package and checksum; both assets are downloaded and checksum-verified before this is called complete.
+- **`packaging/build-deb.sh` and `verify-deb.sh` — OK**: `lingua-lab_0.3.2_all.deb`, 12 decks and 144 cards, launch from a path with spaces, shortcut install/idempotence/removal, and a window that opens Spanish and reveals a card.
+- **CI and release:** the GitHub CI matrix and the `v0.3.2` release workflow publish the package and checksum; both assets are downloaded and checksum-verified before this is called complete.
 
 Not verified here, and not claimed as passing:
 
@@ -271,7 +271,7 @@ Not verified here, and not claimed as passing:
 - Real EPUB files beyond the generated test fixtures, and no subtitle/media file from the wild.
 - Screenshots, as explained above.
 
-## What shipped in 0.3.1
+## What shipped in 0.3.2
 
 - **Reliability fixes:** backup restore works across filesystems, same-card reviews are serialised, exports report truncation and keep imported media, closing the window stops media and speech, hands-free accepts stored alternatives and phonemes, EPUB and subtitle input are bounded and decoded correctly, and companion authentication/bind reporting are stricter. The install command uses an expanding wildcard.
 

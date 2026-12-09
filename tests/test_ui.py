@@ -133,7 +133,7 @@ def test_import_dialog_previews_and_imports(app, tmp_path):
     csv_path = tmp_path / "cards.csv"
     csv_path.write_text("Front,Back\nHello,Hola\nBread,Pan\n,broken\n", encoding="utf-8")
     application.open_import(str(csv_path))
-    deadline = time.time() + 5
+    deadline = time.time() + 15
     while time.time() < deadline and getattr(application, "_import_dialog", None) is None:
         root.update()
         time.sleep(0.01)

@@ -378,7 +378,7 @@ class SpeechService:
         return None
 
     def recorder_command(self, path: Path) -> tuple[list[str] | None, str]:
-        if sys.platform.startswith("linux") and self.which("arecord"):
+        if self.which("arecord"):
             cmd = [self.which("arecord"), "-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "wav"]
             if self.config.input_device:
                 cmd += ["-D", self.config.input_device]

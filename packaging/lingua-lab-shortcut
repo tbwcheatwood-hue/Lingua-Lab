@@ -22,7 +22,7 @@ fail() {
 
 # 1. Is the app installed? A shortcut to nowhere is worse than no shortcut.
 if ! command -v "$BIN" >/dev/null 2>&1; then
-    fail "Lingua Lab is not installed. '$BIN' is not on PATH. Install the Debian package first, for example: sudo apt install ./lingua-lab_0.3.1_all.deb" 2
+    fail "Lingua Lab is not installed. '$BIN' is not on PATH. Install the Debian package first, for example: sudo apt install ./lingua-lab_0.3.2_all.deb" 2
 fi
 if [ ! -f "$APP_DIR/lingua_lab.py" ]; then
     fail "Lingua Lab is not installed correctly. $APP_DIR/lingua_lab.py is missing. Reinstall the package, or run this command from a source checkout with LINGUA_LAB_APP_DIR set to the checkout." 2

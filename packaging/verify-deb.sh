@@ -1,7 +1,7 @@
 #!/bin/sh
 # Verify a built Debian package from a clean, throwaway environment.
 #
-#   sh packaging/verify-deb.sh dist/lingua-lab_0.3.1_all.deb
+#   sh packaging/verify-deb.sh dist/lingua-lab_0.3.2_all.deb
 #
 # Checks: package metadata, installed file layout, every bundled deck, the
 # shell launcher from a path containing spaces, the desktop shortcut command
