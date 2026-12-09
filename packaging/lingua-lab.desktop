@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lingua Lab
+Comment=Practice languages with local AI and offline flashcards
+Exec=lingua-lab
+Icon=lingua-lab
+Terminal=false
+Categories=Education;Languages;
+StartupNotify=true

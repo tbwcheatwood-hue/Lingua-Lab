@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+.env
+progress.json
+.DS_Store
