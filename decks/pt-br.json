@@ -1,0 +1,149 @@
+{
+  "schema_version": 1,
+  "deck_id": "pt-br",
+  "name": "Portuguese (Brazil)",
+  "source_language": "en",
+  "target_language": "pt",
+  "target_locale": "pt-BR",
+  "notes": "Obrigado and obrigada traditionally agree with the person saying thank you.",
+  "topics": [
+    {
+      "id": "first-words",
+      "name": "First words",
+      "cards": [
+        {
+          "id": "pt-br-first-words-01",
+          "front": "Hello",
+          "back": "Olá",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "pt-br-first-words-02",
+          "front": "Thank you",
+          "back": "Obrigado / Obrigada",
+          "accept": [
+            "Obrigado",
+            "Obrigada"
+          ],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "pt-br-first-words-03",
+          "front": "Please",
+          "back": "Por favor",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "pt-br-first-words-04",
+          "front": "Yes",
+          "back": "Sim",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "pt-br-first-words-05",
+          "front": "No",
+          "back": "Não",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "pt-br-first-words-06",
+          "front": "Excuse me",
+          "back": "Com licença",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "at-a-cafe",
+      "name": "At a café",
+      "cards": [
+        {
+          "id": "pt-br-at-a-cafe-01",
+          "front": "Water, please",
+          "back": "Água, por favor",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "pt-br-at-a-cafe-02",
+          "front": "A coffee, please",
+          "back": "Um café, por favor",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "pt-br-at-a-cafe-03",
+          "front": "A tea, please",
+          "back": "Um chá, por favor",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "pt-br-at-a-cafe-04",
+          "front": "The bill, please",
+          "back": "A conta, por favor",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "pt-br-at-a-cafe-05",
+          "front": "How much does it cost?",
+          "back": "Quanto custa?",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "pt-br-at-a-cafe-06",
+          "front": "That's all, thank you",
+          "back": "É só isso, obrigado / obrigada",
+          "accept": [
+            "É só isso, obrigado",
+            "É só isso, obrigada"
+          ],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        }
+      ]
+    }
+  ]
+}

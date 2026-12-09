@@ -1,0 +1,75 @@
+#!/bin/sh
+# Create or refresh a per-user Lingua Lab shortcut on the desktop.
+#
+# The command is idempotent: it only ever rewrites its own file and leaves every
+# other item on the desktop alone. It distinguishes three states:
+#   0  shortcut ready and trusted (or trust instructions printed)
+#   2  the app is not installed, so a shortcut would not launch anything
+#   1  unexpected error
+set -eu
+
+APP_ID="lingua-lab"
+SHORTCUT_NAME="Lingua Lab.desktop"
+BIN="${LINGUA_LAB_BIN:-lingua-lab}"
+APP_DIR="${LINGUA_LAB_APP_DIR:-/usr/share/lingua-lab}"
+ICON="${LINGUA_LAB_ICON:-lingua-lab}"
+
+say() { printf '%s\n' "$*"; }
+fail() {
+    printf 'lingua-lab-shortcut: %s\n' "$1" >&2
+    exit "${2:-1}"
+}
+
+# 1. Is the app installed? A shortcut to nowhere is worse than no shortcut.
+if ! command -v "$BIN" >/dev/null 2>&1; then
+    fail "Lingua Lab is not installed. '$BIN' is not on PATH. Install the Debian package first, for example: sudo apt install ./lingua-lab_0.2.0_all.deb" 2
+fi
+if [ ! -f "$APP_DIR/lingua_lab.py" ]; then
+    fail "Lingua Lab is not installed correctly. $APP_DIR/lingua_lab.py is missing. Reinstall the package, or run this command from a source checkout with LINGUA_LAB_APP_DIR set to the checkout." 2
+fi
+
+# 2. Use the configured XDG desktop directory.
+desktop_dir=""
+if command -v xdg-user-dir >/dev/null 2>&1; then
+    desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+fi
+if [ -z "$desktop_dir" ] || [ "$desktop_dir" = "$HOME" ]; then
+    desktop_dir="${XDG_DESKTOP_DIR:-$HOME/Desktop}"
+fi
+[ -d "$desktop_dir" ] || mkdir -p "$desktop_dir"
+
+target="$desktop_dir/$SHORTCUT_NAME"
+tmp="$target.tmp.$$"
+trap 'rm -f "$tmp"' EXIT INT TERM
+cat > "$tmp" <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Lingua Lab
+Comment=Practice languages with local AI and offline flashcards
+Exec=$BIN
+Icon=$ICON
+Terminal=false
+Categories=Education;Languages;
+StartupNotify=true
+X-Lingua-Lab-Shortcut=true
+EOF
+chmod 755 "$tmp"
+mv -f "$tmp" "$target"
+trap - EXIT INT TERM
+
+# 3. Is the shortcut trusted? GNOME and KDE will not launch an untrusted file.
+trusted=0
+if command -v gio >/dev/null 2>&1; then
+    if gio set "$target" metadata::trusted true 2>/dev/null; then
+        trusted=1
+    fi
+fi
+if [ "$trusted" -eq 1 ]; then
+    say "Shortcut ready: $target"
+else
+    say "Shortcut written: $target"
+    say "The desktop may not trust it yet. Right-click the icon and choose \"Allow Launching\","
+    say "or run: gio set \"$target\" metadata::trusted true"
+fi
+say "Remove it at any time by deleting that one file."

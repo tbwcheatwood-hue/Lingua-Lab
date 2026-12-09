@@ -1,6 +1,6 @@
 # Lingua Lab
 
-A native desktop study app for Linux, Windows, and macOS. It opens in its own window, not a browser. It uses Python 3.10+ and Tcl/Tk; there are no pip packages to install.
+A native desktop study app for Linux, Windows, and macOS. It opens in its own window, not a browser. It uses Python 3.10+ and Tcl/Tk. Offline practice needs no model and no extra package.
 
 ![Lingua Lab’s native window showing a Spanish café flashcard](docs/spanish-flashcard.jpg)
 
@@ -13,53 +13,112 @@ A native desktop study app for Linux, Windows, and macOS. It opens in its own wi
 | Correct my writing | Submit a sentence or short paragraph for a rewrite and short explanations in English. | Yes |
 | Flashcards and quick quizzes | Study the built-in English-to-target-language decks and track your best quiz score. | No |
 
-## Start the app
+Spanish (Latin America) is the default. The twelve starter languages work offline.
 
-- **Ubuntu/Debian:** Download the [Ubuntu/Debian package](downloads/lingua-lab_0.1.0_all.deb?raw=true). Open it in your package installer, or run `sudo apt install "$HOME/Downloads/lingua-lab_0.1.0_all.deb"` if it is in Downloads. If you downloaded it elsewhere, substitute the actual path. Open **Lingua Lab** from your app menu. To uninstall without removing your progress, use `sudo apt remove lingua-lab`.
-- **Other Linux distributions:** Extract the ZIP, install Python 3 and your distribution's Tkinter package, then run `python3 lingua_lab.py` from the extracted folder.
-- **Windows:** Install [Python 3](https://www.python.org/downloads/windows/) with Tcl/Tk (included by default in the traditional installer). Extract the ZIP and open `Launch-Lingua-Lab.cmd` or run `py -3 lingua_lab.py` from the extracted folder.
-- **macOS:** Install [Python 3](https://www.python.org/downloads/macos/), which includes Tk. Extract the ZIP and run `python3 lingua_lab.py` in the extracted folder. The `.command` launcher is an alternative; if it lost its executable bit while extracting, use `chmod +x Launch-Lingua-Lab.command` first.
+## Install
 
-To get the source and launchers, choose **Code → Download ZIP** on GitHub, then extract it, or use:
+### Ubuntu / Debian (recommended)
+
+1. Open the [latest release](https://github.com/tbwcheatwood-hue/Lingua-Lab/releases/latest) and download `lingua-lab_<version>_all.deb` and `SHA256SUMS.txt`.
+2. Check the file before you install it:
+
+   ```bash
+   cd ~/Downloads
+   sha256sum --check SHA256SUMS.txt
+   dpkg-deb --info lingua-lab_*.deb
+   sudo apt install "$PWD/lingua-lab_*.deb"
+   ```
+
+   `dpkg-deb --info` shows the package name, version, and the `python3` and `python3-tk` dependencies. Use the absolute path (`"$PWD/..."`), not a relative name: `apt` resolves a bare filename as a package name, not as a file.
+
+3. Open **Lingua Lab** from your app menu.
+
+Add a desktop shortcut for the current user:
+
+```bash
+lingua-lab-shortcut
+```
+
+The command uses your configured XDG Desktop directory, writes one `Lingua Lab.desktop` file, and changes nothing else. Run it again after an upgrade; it is safe to repeat. It exits with status 2 and a clear message when the app is not installed. When the desktop does not trust the new file, it prints the right-click **Allow Launching** step and the `gio set` command.
+
+To uninstall without removing your progress: `sudo apt remove lingua-lab`.
+
+### Source install (all platforms)
+
+Needs Python 3.10+ with Tk. There is no build step.
 
 ```bash
 git clone https://github.com/tbwcheatwood-hue/Lingua-Lab.git
 cd Lingua-Lab
+python3 lingua_lab.py
+```
+
+- **Linux:** `./Launch-Lingua-Lab.sh`
+- **Windows:** open `Launch-Lingua-Lab.cmd`, or run `py -3 lingua_lab.py`
+- **macOS:** open `Launch-Lingua-Lab.command`, or run `python3 lingua_lab.py`
+
+The launchers change into their own folder first, so they work from a path that contains spaces. On macOS, if extraction lost the executable bit, run `chmod +x Launch-Lingua-Lab.command`.
+
+Optional, for an installed copy with the development tools:
+
+```bash
+python3 -m pip install -e ".[dev]"
+lingua-lab
+python3 -m pytest
 ```
 
 ## Practice
 
-Pick a language and CEFR level (A1 to C2). **AI tutor** offers conversation, guided role-play, and writing correction. Start with an AI prompt or type your own. Role-play includes cafés, hotels, directions, introductions, and market shopping. Choose **Other language…** to request a different language or dialect. Output quality depends on your model.
+Pick a language and CEFR level (A1 to C2). **AI tutor** offers conversation, guided role-play, and writing correction. Start with an AI prompt or type your own. Choose **Other language…** to request a language or dialect that is not bundled; the tutor supports it, offline decks do not.
 
-**Offline practice** has flashcards and multiple-choice quizzes in Spanish (Latin America), French, German, Italian, Brazilian Portuguese, Japanese, Korean, Mandarin (Simplified), Dutch, Swedish, Turkish, and Polish. The two starter topics cover greetings and café phrases. Reviews prioritize due cards; “Practice again” schedules the card sooner and “I knew it” increases the interval. These decks are beginner-level regardless of the AI tutor setting. Use Ctrl+Enter (also Command+Enter on macOS) to send a tutor message. You can paste from system dictation; this app does not access a microphone.
+**Offline practice** has flashcards and multiple-choice quizzes in Spanish (Latin America), French, German, Italian, Brazilian Portuguese, Japanese, Korean, Mandarin (Simplified), Dutch, Swedish, Turkish, and Polish. The two starter topics cover greetings and café phrases. Reviews prioritize due cards. Use Ctrl+Enter (Command+Enter on macOS) to send a tutor message. You can paste from system dictation; the app does not use a microphone.
 
 ## Connect a model
 
-1. **LM Studio:** Make a multilingual chat/instruct model available. In **Developer**, start the local server. Default: `http://127.0.0.1:1234`. [Server guide](https://lmstudio.ai/docs/developer/core/server).
-2. **Ollama:** Install a local chat model and start the app or run `ollama serve`. Default: `http://127.0.0.1:11434`. [API guide](https://docs.ollama.com/api/chat).
-3. In Lingua Lab, open **Connection**, pick the provider, click **Refresh models**, and choose a model. If the list is unavailable but you know the exact model ID, enter it manually. Under **AI tutor**, click **Start with AI** or send a message.
+1. **LM Studio:** make a multilingual chat/instruct model available. In **Developer**, start the local server. Default: `http://127.0.0.1:1234`. [Server guide](https://lmstudio.ai/docs/developer/core/server).
+2. **Ollama:** install a local chat model and start the app, or run `ollama serve`. Default: `http://127.0.0.1:11434`. [API guide](https://docs.ollama.com/api/chat).
+3. In Lingua Lab, open **Connection**, pick the provider, click **Refresh models**, and choose a model. If the list is unavailable but you know the exact model ID, enter it manually.
 
-Private LAN addresses are also supported. Only use a server you trust; it receives your tutor prompts. The app has no telemetry and rejects recognizable cloud model tags. Verify that your model server is not forwarding requests to cloud services. For a server token, prefer localhost or HTTPS; tokens stay in memory only. Tutor transcripts disappear when the window closes. Study progress and non-secret settings are stored in `LinguaLab/progress.json` under your user’s app data directory.
+Private LAN addresses are also supported. Only use a server you trust; it receives your tutor prompts. The app has no telemetry and rejects recognizable cloud model tags. For a server token, prefer localhost or HTTPS; tokens stay in memory only. Tutor transcripts disappear when the window closes.
+
+## Data
+
+Study progress and non-secret settings are stored in `LinguaLab/progress.json` under your user's app data directory:
+
+- Linux: `~/.local/share/LinguaLab/`
+- macOS: `~/Library/Application Support/LinguaLab/`
+- Windows: `%LOCALAPPDATA%\LinguaLab\`
 
 ## Troubleshooting
 
-- **No models listed:** Check that the provider’s local server is running, the port matches, and a chat model is available. Use the correct provider in Connection.
-- **A model is listed but doesn’t reply:** Try a chat/instruct model rather than an embeddings model. A slower first reply can be normal while the model loads.
-- **Windows or macOS won’t open the app:** Run `python -m tkinter` (or `python3 -m tkinter` on macOS) to check that your interpreter has Tk installed.
+- **No models listed:** Check that the provider's server is running, the port matches, and a chat model is available. Use the correct provider in Connection.
+- **A model is listed but doesn't reply:** Try a chat/instruct model rather than an embeddings model. A slower first reply is normal while the model loads.
+- **Windows or macOS won't open the app:** Run `python -m tkinter` (or `python3 -m tkinter` on macOS) to check that your interpreter has Tk.
 - **Some characters appear as boxes:** Install a font for the target writing system, then restart the app.
+- **The desktop shortcut does nothing:** Run `lingua-lab-shortcut` again and read its message. A shortcut that is not trusted must be allowed from the right-click menu.
 
 ## File guide
 
-| File | Purpose |
+| Path | Purpose |
 | --- | --- |
-| `lingua_lab.py` | Native UI, tutor sessions, study flow, and local progress |
-| `engines.py` | Model discovery, tutor prompts, and provider-specific HTTP requests |
-| `lessons.py` | The two starter decks for each bundled language |
+| `lingua_lab.py` | Thin entry point: imports the window and starts it |
+| `core/` | Deck data, JSON profile, spacing schedule and background jobs |
+| `engine/` | Provider adapters, prompts and bounded HTTP |
+| `ui/` | Window, views, widgets and shortcuts |
+| `decks/` | Versioned JSON starter decks |
+| `engines.py`, `lessons.py` | Compatibility shims for the v0.1 import paths |
 | `test_lingua.py` | Offline study, both API protocols, and native UI checks |
-| `packaging/` | Debian package builder and Linux app-menu entry |
+| `packaging/` | Debian builder, desktop entry, icon and shortcut command |
+| `packaging/verify-deb.sh` | Verifies a built `.deb` from a throwaway root |
 
 The Linux window and both API protocols were tested against local fixtures. Windows and macOS launchers ship with the source but have not been tested on those operating systems.
 
 ## Test and build
 
-`python3 -m unittest -v test_lingua` tests study scheduling, API payloads, and model discovery with localhost fixtures. The native UI test runs when a display is available (`LINGUA_GUI_TEST=1` on Windows or macOS). On Debian-family systems, build the Linux package with `sh packaging/build-deb.sh`.
+```bash
+python3 -m pytest              # or: python3 -m unittest -v test_lingua
+sh packaging/build-deb.sh      # writes dist/lingua-lab_<version>_all.deb
+sh packaging/verify-deb.sh dist/lingua-lab_*_all.deb
+```
+
+The native UI test runs when a display is available (`LINGUA_GUI_TEST=1` on Windows or macOS). The release workflow in `.github/workflows/release.yml` runs when a `v*` tag is pushed: it tests the source, builds and verifies the package, and attaches the `.deb` and `SHA256SUMS.txt` to the release.

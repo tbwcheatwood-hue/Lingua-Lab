@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "deck_id": "sv",
+  "name": "Swedish",
+  "source_language": "en",
+  "target_language": "sv",
+  "target_locale": "sv-SE",
+  "notes": "In orders, tack is more natural than snälla. Snälla is often used when appealing to someone.",
+  "topics": [
+    {
+      "id": "first-words",
+      "name": "First words",
+      "cards": [
+        {
+          "id": "sv-first-words-01",
+          "front": "Hello",
+          "back": "Hej",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "sv-first-words-02",
+          "front": "Thank you",
+          "back": "Tack",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "sv-first-words-03",
+          "front": "Please",
+          "back": "Snälla",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "sv-first-words-04",
+          "front": "Yes",
+          "back": "Ja",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "sv-first-words-05",
+          "front": "No",
+          "back": "Nej",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "sv-first-words-06",
+          "front": "Excuse me",
+          "back": "Ursäkta mig",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "at-a-cafe",
+      "name": "At a café",
+      "cards": [
+        {
+          "id": "sv-at-a-cafe-01",
+          "front": "Water, please",
+          "back": "Vatten, tack",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "sv-at-a-cafe-02",
+          "front": "A coffee, please",
+          "back": "En kaffe, tack",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "sv-at-a-cafe-03",
+          "front": "A tea, please",
+          "back": "En kopp te, tack",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "sv-at-a-cafe-04",
+          "front": "The bill, please",
+          "back": "Notan, tack",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "sv-at-a-cafe-05",
+          "front": "How much does it cost?",
+          "back": "Hur mycket kostar det?",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "sv-at-a-cafe-06",
+          "front": "That's all, thank you",
+          "back": "Det är allt, tack",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+name: Release package
+
+# Runs when a version tag is pushed. It tests the source, builds the Debian
+# package from a clean checkout, verifies the installer from a throwaway root,
+# and attaches the .deb plus its SHA-256 checksum to the GitHub release.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Test source
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Tk and a virtual display
+        run: sudo apt-get update && sudo apt-get install -y python3-tk xvfb
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Run the test suite
+        run: xvfb-run -a python -m pytest
+
+  deb:
+    name: Build and verify Debian package
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y python3-tk dpkg-dev xvfb
+      - name: Build the package
+        run: sh packaging/build-deb.sh
+      - name: Verify the installer from a clean root
+        run: sh packaging/verify-deb.sh dist/*.deb
+      - name: Write the checksum
+        working-directory: dist
+        run: |
+          sha256sum lingua-lab_*.deb > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lingua-lab-deb
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Attach installer to the release
+    needs: deb
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lingua-lab-deb
+          path: dist
+      - name: Upload installer and checksum
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/lingua-lab_*.deb
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true

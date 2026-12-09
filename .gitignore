@@ -3,6 +3,10 @@ __pycache__/
 .venv/
 dist/
 build/
+*.egg-info/
+downloads/*.deb
 .env
 progress.json
 .DS_Store
+.pytest_cache/
+.ruff_cache/

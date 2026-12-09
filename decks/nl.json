@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "deck_id": "nl",
+  "name": "Dutch",
+  "source_language": "en",
+  "target_language": "nl",
+  "target_locale": "nl-NL",
+  "notes": " Alstublieft is polite and works for both offering and requesting.",
+  "topics": [
+    {
+      "id": "first-words",
+      "name": "First words",
+      "cards": [
+        {
+          "id": "nl-first-words-01",
+          "front": "Hello",
+          "back": "Hallo",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "nl-first-words-02",
+          "front": "Thank you",
+          "back": "Dank u wel",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "nl-first-words-03",
+          "front": "Please",
+          "back": "Alstublieft",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "nl-first-words-04",
+          "front": "Yes",
+          "back": "Ja",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "nl-first-words-05",
+          "front": "No",
+          "back": "Nee",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "nl-first-words-06",
+          "front": "Excuse me",
+          "back": "Pardon",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "at-a-cafe",
+      "name": "At a café",
+      "cards": [
+        {
+          "id": "nl-at-a-cafe-01",
+          "front": "Water, please",
+          "back": "Water, alstublieft",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "nl-at-a-cafe-02",
+          "front": "A coffee, please",
+          "back": "Een koffie, alstublieft",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "nl-at-a-cafe-03",
+          "front": "A tea, please",
+          "back": "Een thee, alstublieft",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "nl-at-a-cafe-04",
+          "front": "The bill, please",
+          "back": "De rekening, alstublieft",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "nl-at-a-cafe-05",
+          "front": "How much does it cost?",
+          "back": "Hoeveel kost het?",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "nl-at-a-cafe-06",
+          "front": "That's all, thank you",
+          "back": "Dat is alles, dank u wel",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        }
+      ]
+    }
+  ]
+}

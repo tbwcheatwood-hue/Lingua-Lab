@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "deck_id": "es-latam",
+  "name": "Spanish (Latin America)",
+  "source_language": "en",
+  "target_language": "es",
+  "target_locale": "es-419",
+  "notes": "In a café, “¿Me trae la cuenta, por favor?” is another polite way to ask for the bill.",
+  "topics": [
+    {
+      "id": "first-words",
+      "name": "First words",
+      "cards": [
+        {
+          "id": "es-latam-first-words-01",
+          "front": "Hello",
+          "back": "Hola",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "es-latam-first-words-02",
+          "front": "Thank you",
+          "back": "Gracias",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "es-latam-first-words-03",
+          "front": "Please",
+          "back": "Por favor",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "es-latam-first-words-04",
+          "front": "Yes",
+          "back": "Sí",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "es-latam-first-words-05",
+          "front": "No",
+          "back": "No",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "es-latam-first-words-06",
+          "front": "Excuse me",
+          "back": "Disculpe",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "at-a-cafe",
+      "name": "At a café",
+      "cards": [
+        {
+          "id": "es-latam-at-a-cafe-01",
+          "front": "Water, please",
+          "back": "Agua, por favor",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "es-latam-at-a-cafe-02",
+          "front": "A coffee, please",
+          "back": "Un café, por favor",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "es-latam-at-a-cafe-03",
+          "front": "A tea, please",
+          "back": "Un té, por favor",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "es-latam-at-a-cafe-04",
+          "front": "The bill, please",
+          "back": "La cuenta, por favor",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "es-latam-at-a-cafe-05",
+          "front": "How much does it cost?",
+          "back": "¿Cuánto cuesta?",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "es-latam-at-a-cafe-06",
+          "front": "That's all, thank you",
+          "back": "Eso es todo, gracias",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        }
+      ]
+    }
+  ]
+}

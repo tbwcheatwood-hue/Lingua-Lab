@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "deck_id": "zh-cn",
+  "name": "Mandarin Chinese (Simplified)",
+  "source_language": "en",
+  "target_language": "zh",
+  "target_locale": "zh-CN",
+  "notes": "Answer yes/no questions with the relevant verb or adjective when possible. 是的 and 不是 fit questions built around 是.",
+  "topics": [
+    {
+      "id": "first-words",
+      "name": "First words",
+      "cards": [
+        {
+          "id": "zh-cn-first-words-01",
+          "front": "Hello",
+          "back": "你好",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "zh-cn-first-words-02",
+          "front": "Thank you",
+          "back": "谢谢",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "zh-cn-first-words-03",
+          "front": "Please",
+          "back": "请",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "zh-cn-first-words-04",
+          "front": "Yes",
+          "back": "是的",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "zh-cn-first-words-05",
+          "front": "No",
+          "back": "不是",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        },
+        {
+          "id": "zh-cn-first-words-06",
+          "front": "Excuse me",
+          "back": "不好意思",
+          "accept": [],
+          "tags": [
+            "starter",
+            "first-words"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "at-a-cafe",
+      "name": "At a café",
+      "cards": [
+        {
+          "id": "zh-cn-at-a-cafe-01",
+          "front": "Water, please",
+          "back": "请给我一杯水",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "zh-cn-at-a-cafe-02",
+          "front": "A coffee, please",
+          "back": "请给我一杯咖啡",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "zh-cn-at-a-cafe-03",
+          "front": "A tea, please",
+          "back": "请给我一杯茶",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "zh-cn-at-a-cafe-04",
+          "front": "The bill, please",
+          "back": "请结账",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "zh-cn-at-a-cafe-05",
+          "front": "How much does it cost?",
+          "back": "多少钱？",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        },
+        {
+          "id": "zh-cn-at-a-cafe-06",
+          "front": "That's all, thank you",
+          "back": "就这些，谢谢",
+          "accept": [],
+          "tags": [
+            "starter",
+            "at-a-cafe"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lingua-lab"
+version = "0.2.0"
+description = "Native desktop language tutor with offline practice and local models"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Lingua Lab" }]
+keywords = ["language", "flashcards", "offline", "tkinter", "ollama", "lm-studio"]
+classifiers = [
+  "Environment :: X11 Applications",
+  "Intended Audience :: Education",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Education",
+]
+# Offline study and the Tk window need only the standard library and Tk,
+# which is an OS package. These are the pure-Python pieces that make the
+# bundled abilities better when present.
+dependencies = []
+
+[project.optional-dependencies]
+# Optional local text-to-speech. Models are never downloaded automatically;
+# see docs/SETUP.md for model and licence steps.
+tts = [
+  "piper-tts>=1.2.0",
+  "kokoro>=0.9.4",
+]
+# Optional offline speech recognition.
+stt = [
+  "faster-whisper>=1.0.3",
+]
+ai-speech = [
+  "piper-tts>=1.2.0",
+  "kokoro>=0.9.4",
+  "faster-whisper>=1.0.3",
+]
+# Reading newer zstd-compressed Anki archives.
+anki = ["zstandard>=0.22"]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6",
+  "build>=1.2",
+]
+
+[project.scripts]
+lingua-lab = "lingua_lab:main"
+
+[project.gui-scripts]
+lingua-lab-window = "lingua_lab:main"
+
+[tool.setuptools]
+py-modules = ["lingua_lab", "engines", "lessons"]
+packages = ["core", "engine", "ui"]
+include-package-data = false
+
+[tool.setuptools.data-files]
+"share/lingua-lab/decks" = ["decks/*.json"]
+"share/lingua-lab/docs" = ["docs/*.jpg", "docs/*.png"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = "-q"
+testpaths = ["tests", "test_lingua.py"]
+norecursedirs = ["build", "dist", "downloads", "docs", ".venv", "*.egg-info"]
+filterwarnings = ["error::DeprecationWarning:core.*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["build", "dist", "*.egg-info"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
