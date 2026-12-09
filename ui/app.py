@@ -82,6 +82,7 @@ class LinguaLab:
         self._record_callback = None
         self._lookup = None
         self._onboarded_done = False
+        self.companion = None
 
         self.store = Storage(self.db_path, self.clock)
         self.scheduler_pref = str(self.store.get_setting("scheduler", "auto"))
@@ -875,6 +876,9 @@ class LinguaLab:
                 pass
             self._after_id = None
         self.practice.stop_timers()
+        if getattr(self, "companion", None) is not None:
+            self.companion.stop()
+            self.companion = None
         self.save()
         self.dictionary.close()
         self.store.close()

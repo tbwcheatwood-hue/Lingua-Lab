@@ -774,6 +774,37 @@ class ConnectView:
         self.packs_note = kit.label(p, "", 10, palette.muted, anchor="w", wraplength=680, justify="left")
         self.packs_note.pack(fill="x", pady=(8, 0))
 
+        ttk.Separator(p).pack(fill="x", pady=(14, 10))
+        kit.label(p, "Companion server (optional, for a phone)", 15, weight="bold").pack(anchor="w")
+        kit.label(
+            p,
+            "Serve a dark review page on your local network. The server needs the companion extra "
+            "(fastapi, uvicorn), a PIN of at least 4 characters, and this database. Keep it on loopback "
+            "unless you trust every device on the network.",
+            10,
+            palette.muted,
+            wraplength=680,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(2, 6))
+        companion = ttk.Frame(p)
+        companion.pack(fill="x")
+        self.companion_host = tk.StringVar(value=self.app.store.get_setting("companion_host", "127.0.0.1"))
+        self.companion_port = tk.StringVar(value=str(self.app.store.get_setting("companion_port", 8765)))
+        self.companion_pin = tk.StringVar()
+        kit.label(companion, "HOST", 9, palette.muted, weight="bold").grid(row=0, column=0, sticky="w", padx=(0, 6))
+        ttk.Entry(companion, textvariable=self.companion_host, width=18).grid(row=0, column=1, padx=(0, 10))
+        kit.label(companion, "PORT", 9, palette.muted, weight="bold").grid(row=0, column=2, sticky="w", padx=(0, 6))
+        ttk.Entry(companion, textvariable=self.companion_port, width=7).grid(row=0, column=3, padx=(0, 10))
+        kit.label(companion, "PIN", 9, palette.muted, weight="bold").grid(row=0, column=4, sticky="w", padx=(0, 6))
+        ttk.Entry(companion, textvariable=self.companion_pin, width=10, show="*").grid(row=0, column=5, padx=(0, 6))
+        kit.button(companion, "Generate", self.make_pin).grid(row=0, column=6, padx=(0, 6))
+        self.start_server_button = kit.button(companion, "Start server", self.start_companion, True)
+        self.start_server_button.grid(row=0, column=7, padx=(0, 6))
+        kit.button(companion, "Stop", self.stop_companion).grid(row=0, column=8)
+        self.companion_note = kit.label(p, "", 10, palette.muted, anchor="w", wraplength=680, justify="left")
+        self.companion_note.pack(fill="x", pady=(8, 0))
+
     # -- provider ----------------------------------------------------------
     def load_engine(self, name: str) -> None:
         cfg = self.app.providers.get(name, {})
@@ -948,6 +979,62 @@ class ConnectView:
         self.app.frequency.load()
         self.update_packs()
         self.app.save()
+
+    # -- companion server --------------------------------------------------
+    def make_pin(self) -> None:
+        import secrets
+
+        self.companion_pin.set(str(secrets.randbelow(900_000) + 100_000))
+        self.companion_note.configure(text="PIN generated. Type it on the phone.", fg=self.app.palette.green)
+
+    def start_companion(self) -> None:
+        app = self.app
+        if getattr(app, "companion", None) is not None and app.companion.running:
+            self.companion_note.configure(text="The server is already running.", fg=app.palette.muted)
+            return
+        pin = self.companion_pin.get().strip()
+        if len(pin) < 4:
+            self.companion_note.configure(text="Set a PIN of at least 4 characters first.", fg=app.palette.red)
+            return
+        host = self.companion_host.get().strip() or "127.0.0.1"
+        try:
+            port = int(self.companion_port.get().strip() or "8765")
+        except ValueError:
+            self.companion_note.configure(text="The port must be a number.", fg=app.palette.red)
+            return
+        if not 1 <= port <= 65535:
+            self.companion_note.configure(text="The port must be between 1 and 65535.", fg=app.palette.red)
+            return
+        try:
+            from server.api import CompanionAPI
+            from server.app import CompanionServer
+        except Exception as exc:  # noqa: BLE001 - optional dependency
+            self.companion_note.configure(text=f"The companion server is unavailable: {exc}", fg=app.palette.red)
+            return
+        try:
+            api = CompanionAPI(app.store, app.catalog, app.scheduler, pin, app.clock)
+            server = CompanionServer(api, host, port)
+            url = server.start()
+        except Exception as exc:  # noqa: BLE001 - a port in use is a message, not a crash
+            self.companion_note.configure(text=f"The server could not start: {exc}", fg=app.palette.red)
+            return
+        app.companion = server
+        app.store.set_setting("companion_host", host)
+        app.store.set_setting("companion_port", port)
+        warning = ""
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            warning = "  This address is reachable from other devices; use it only on a trusted network."
+        self.companion_note.configure(
+            text=f"Serving {url} — open that address on the phone and enter the PIN.{warning}",
+            fg=app.palette.green,
+        )
+
+    def stop_companion(self) -> None:
+        server = getattr(self.app, "companion", None)
+        if server is not None:
+            server.stop()
+            self.app.companion = None
+        self.companion_note.configure(text="Companion server stopped.", fg=self.app.palette.muted)
 
     def set_busy(self, busy: bool) -> None:
         self.engine_box.state(["disabled"] if busy else ["!disabled"])

@@ -186,7 +186,9 @@ class Storage:
         self.migrations = list(MIGRATIONS if migrations is None else migrations)
         if str(self.path) != ":memory:":
             self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(self.path), isolation_level=None, timeout=10)
+        # The optional companion server reads and writes from its own thread.
+        # WAL plus a busy timeout serialises those writes with the window.
+        self.conn = sqlite3.connect(str(self.path), isolation_level=None, timeout=10, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         if str(self.path) != ":memory:":
             # WAL lets the optional companion server read while the desktop
