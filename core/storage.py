@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
@@ -184,26 +185,75 @@ class Storage:
         self.path = Path(path)
         self.clock = clock
         self.migrations = list(MIGRATIONS if migrations is None else migrations)
-        if str(self.path) != ":memory:":
+        self._closed = False
+        self._local = threading.local()
+        self._connections: list[sqlite3.Connection] = []
+        self._registry_lock = threading.Lock()
+        # SQLite allows one writer at a time. This lock keeps a transaction from
+        # the window and one from the companion server from meeting at BEGIN.
+        self._write_lock = threading.RLock()
+        self._memory_conn: sqlite3.Connection | None = None
+        if str(self.path) == ":memory:":
+            self._memory_conn = self._connect()
+        else:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-        # The optional companion server reads and writes from its own thread.
-        # WAL plus a busy timeout serialises those writes with the window.
-        self.conn = sqlite3.connect(str(self.path), isolation_level=None, timeout=10, check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
-        if str(self.path) != ":memory:":
-            # WAL lets the optional companion server read while the desktop
-            # window writes, without a locked window.
+            # Set WAL once, before the companion server starts its threads.
+            # A later journal_mode change would need a lock on an open database.
             self.conn.execute("PRAGMA journal_mode = WAL")
-            self.conn.execute("PRAGMA synchronous = NORMAL")
-        self.conn.execute("PRAGMA foreign_keys = ON")
         self.migrate()
+
+    # -- connections -------------------------------------------------------
+    def _connect(self) -> sqlite3.Connection:
+        """Open a connection for the calling thread.
+
+        A connection holds the state of an open transaction. Sharing one
+        between the window and the server would let one thread join the other
+        thread's transaction, so each thread gets its own. WAL lets those
+        connections read while one writes, and BEGIN IMMEDIATE waits on the
+        busy timeout instead of failing at once.
+        """
+        if str(self.path) == ":memory:":
+            conn = sqlite3.connect(":memory:", isolation_level=None, timeout=30, check_same_thread=False)
+        else:
+            conn = sqlite3.connect(str(self.path), isolation_level=None, timeout=30, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        if str(self.path) != ":memory:":
+            # synchronous is per connection; journal_mode is persistent.
+            conn.execute("PRAGMA synchronous = NORMAL")
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        """This thread's connection. Never share it with another thread."""
+        if self._closed:
+            raise sqlite3.ProgrammingError("Storage is closed")
+        if self._memory_conn is not None:
+            return self._memory_conn
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = self._connect()
+            self._local.conn = conn
+            with self._registry_lock:
+                self._connections.append(conn)
+        return conn
 
     # -- life cycle --------------------------------------------------------
     def close(self) -> None:
-        try:
-            self.conn.close()
-        except sqlite3.Error:
-            pass
+        self._closed = True
+        with self._registry_lock:
+            connections = [*self._connections]
+            self._connections.clear()
+        if self._memory_conn is not None:
+            connections.append(self._memory_conn)
+            self._memory_conn = None
+        for conn in connections:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+        self._local = threading.local()
 
     def __enter__(self) -> Storage:
         return self
@@ -214,17 +264,19 @@ class Storage:
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Cursor]:
         """One explicit transaction. Rolls back on any exception."""
-        cur = self.conn.cursor()
-        cur.execute("BEGIN IMMEDIATE")
-        try:
-            yield cur
-        except BaseException:
-            self.conn.rollback()
-            raise
-        else:
-            self.conn.commit()
-        finally:
-            cur.close()
+        with self._write_lock:
+            conn = self.conn
+            cur = conn.cursor()
+            cur.execute("BEGIN IMMEDIATE")
+            try:
+                yield cur
+            except BaseException:
+                conn.rollback()
+                raise
+            else:
+                conn.commit()
+            finally:
+                cur.close()
 
     def migrate(self) -> int:
         """Apply every pending migration in its own transaction."""

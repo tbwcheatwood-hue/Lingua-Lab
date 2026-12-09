@@ -186,7 +186,7 @@ The phone page lets you review due cards while the desktop stays open. In **04 C
 2. Click **Generate** for a 6-digit PIN, or type one of at least 4 characters. The PIN is kept in memory, not written to the database.
 3. Click **Start server**. The app prints `http://host:port/`; open it on the phone, enter the PIN and review.
 
-The server has no index page assets and no CDN: mobile HTML, CSS and JavaScript are inline. Requests go to `/api/status`, `/api/due`, `/api/review` and `/api/audio/<id>` and require `Authorization: Bearer <PIN>` or `?token=<PIN>` for audio. Ratings write to the same SQLite database with WAL and a busy timeout, so the phone and desktop can take turns safely. Press **Stop** to end the thread; closing the window does that too.
+The server has no index page assets and no CDN: mobile HTML, CSS and JavaScript are inline. Requests go to `/api/status`, `/api/due`, `/api/review` and `/api/audio/<id>` and require `Authorization: Bearer <PIN>` or `?token=<PIN>` for audio. Each thread uses its own SQLite connection; a process-wide lock serialises transactions, and WAL lets reads continue during a write. A phone review and a desktop review can therefore run at the same time without joining each other's transaction. Press **Stop** to end the thread; closing the window does that too.
 
 There is no HTTPS. Use it only on a trusted network or over Tailscale. The PIN protects the API but the traffic is plain HTTP; the server never exposes the backup, settings or files outside the media folder. The desktop package recommends FastAPI and uvicorn; without them, the start action explains the install and the rest of the app keeps working.
 
@@ -198,7 +198,7 @@ Study data is SQLite in your user data folder:
 - macOS: `~/Library/Application Support/LinguaLab/lingua_lab.db`
 - Windows: `%LOCALAPPDATA%\LinguaLab\lingua_lab.db`
 
-The database holds card state, review events with scheduler version and source, quiz scores, streaks, settings, known-word status, imported texts and media records. Reviews write the event and the new state in one transaction. Schema version 2 adds `word_status`, `texts`, `media` and audio/image paths on imported cards; the v1 migration runs on startup.
+The database holds card state, review events with scheduler version and source, quiz scores, streaks, settings, known-word status, imported texts and media records. Reviews write the event and the new state in one transaction. Every thread gets its own SQLite connection, and a process-wide lock keeps transactions from overlapping; WAL readers see the last committed state. Schema version 2 adds `word_status`, `texts`, `media` and audio/image paths on imported cards; the v1 migration runs on startup.
 
 - Dictionary packs: `dictionaries/` under the same data folder (or choose another folder).
 - Frequency lists: `frequency/`.
@@ -254,8 +254,8 @@ Window tests need a display; CI uses `xvfb-run` on Linux and `LINGUA_GUI_TEST=1`
 
 Verified on the build machine (Linux, Python 3.14.4, Tk 8.6, Wayland session with `DISPLAY=:0`):
 
-- **`python -m pytest` — 154 passed, 1 skipped** in 28.7 s. The skip is the deliberate “fsrs is installed” case in `tests/test_scheduler.py`; the SM-2 fallback path is covered by the Debian package, which does not install fsrs.
-- New coverage: FSRS/SM-2 ratings and lapses, schema v2 migration and WAL, known-word tracking, dictionary packs (JSON, StarDict, SQLite), frequency tiers, conjugation checking, the offline story fallback, phoneme scoring and VAD fallbacks, reader import/comprehension/position, subtitle parsing, ffmpeg clip and frame, companion auth/due/review/audio and HTTP errors, and window workflows for lookup, reader, conjugation, stories, media and server controls.
+- **`python -m pytest` — 156 passed, 1 skipped** in 37.0 s. The skip is the deliberate “fsrs is installed” case in `tests/test_scheduler.py`; the SM-2 fallback path is covered by the Debian package, which does not install fsrs.
+- New coverage: FSRS/SM-2 ratings and lapses, schema v2 migration and WAL, concurrent review writes from a desktop and phone thread (separate connections, no lost events), known-word tracking, dictionary packs (JSON, StarDict, SQLite), frequency tiers, conjugation checking, the offline story fallback, phoneme scoring and VAD fallbacks, reader import/comprehension/position, subtitle parsing, ffmpeg clip and frame, companion auth/due/review/audio and HTTP errors, and window workflows for lookup, reader, conjugation, stories, media and server controls.
 - **Core-only boot:** in a fresh venv with none of `fsrs`, `fastapi`, `uvicorn`, `faster_whisper`, Piper or Kokoro installed, `server.api` and `server.app` imported, the window opened with Spanish, showed the SM-2 label, listed all eight tabs, and closed cleanly. The companion test module uses `importorskip`, so it skips itself when FastAPI is absent.
 - **Real companion server:** started uvicorn on an ephemeral loopback port, fetched three due cards and the mobile page with a PIN, refused a request without one, and stopped the thread. The page has no external CDN.
 - **`packaging/build-deb.sh` and `verify-deb.sh` — OK**: `lingua-lab_0.3.0_all.deb`, 12 decks and 144 cards, launch from a path with spaces, shortcut install/idempotence/removal, and a window that opens Spanish and reveals a card.
