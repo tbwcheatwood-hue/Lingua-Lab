@@ -10,6 +10,7 @@ import tkinter.font as tkfont
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from core.conjugation import Conjugator
 from core.decks import DEFAULT_LANGUAGE, Card, DeckCatalog, catalog
 from core.dictionary import DictionaryIndex
 from core.frequency import FrequencyIndex
@@ -31,10 +32,14 @@ from core.storage import Storage
 from core.study import StudySession
 from core.textnorm import compare_words, comparison_text
 from engine.prompts import LEVELS, MODES, SCENARIOS
+from engine.pronounce import PhonemeScorer
 from engine.providers import ENGINES
 from engine.speech import STT_VALUES, TTS_VALUES, SpeechConfig, SpeechError, SpeechService
+from engine.vad import analyze_wav, wave_shapes
+from ui.conjugation import ConjugationView
 from ui.dialogs import ImportDialog, LookupDialog
 from ui.progress import ALL_DECKS, ProgressView
+from ui.stories import StoryView
 from ui.shortcuts import Shortcuts
 from ui.theme import PALETTE, apply_style
 from ui.views import ConnectView, PracticeView, TutorView
@@ -82,6 +87,10 @@ class LinguaLab:
         self.session = StudySession(self.store, self.catalog, self.scheduler, self.clock)
         self.speech_config = SpeechConfig.from_settings(self.store.get_setting("speech"))
         self.speech = SpeechService(self.speech_config)
+        self.phonemes = PhonemeScorer()
+        self.last_score = None
+        self.last_wave: dict = {}
+        self.last_vad: dict = {}
         self.speech_jobs = JobRunner()
         self._speech_handlers: dict[int, object] = {}
         self._speech_cancel: threading.Event | None = None
@@ -94,6 +103,7 @@ class LinguaLab:
         self.tokens: dict[str, str] = {}
         self.dictionary = DictionaryIndex(saved.get("dictionary_dir") or dictionaries_dir())
         self.frequency = FrequencyIndex(saved.get("frequency_dir") or frequency_dir())
+        self.conjugator = Conjugator()
 
         root.title(TITLE)
         root.geometry("1010x780")
@@ -133,6 +143,8 @@ class LinguaLab:
         self.practice = PracticeView(self, self.practice_panel)
         self.progress_view = ProgressView(self, self.progress_panel)
         self.connect = ConnectView(self, self.connect_panel)
+        self.conjugation_view = ConjugationView(self, self.conjugation_panel)
+        self.story_view = StoryView(self, self.stories_panel)
         self.expose_widgets()
 
         self.connect.load_engine(self.last_engine)
@@ -221,11 +233,15 @@ class LinguaLab:
         self.practice_panel = ttk.Frame(self.tabs, padding=14)
         self.progress_panel = ttk.Frame(self.tabs, padding=14)
         self.connect_panel = ttk.Frame(self.tabs, padding=14)
+        self.conjugation_panel = ttk.Frame(self.tabs, padding=14)
+        self.stories_panel = ttk.Frame(self.tabs, padding=14)
         for panel, title in (
             (self.tutor_panel, "01  AI tutor"),
             (self.practice_panel, "02  Offline practice"),
             (self.progress_panel, "03  Progress"),
             (self.connect_panel, "04  Connection"),
+            (self.conjugation_panel, "05  Conjugation"),
+            (self.stories_panel, "06  Stories"),
         ):
             self.tabs.add(panel, text=title)
 
@@ -513,19 +529,32 @@ class LinguaLab:
 
         def work():
             try:
-                return self.speech.transcribe(path, locale, cancel)
+                result = self.speech.transcribe(path, locale, cancel)
+                shapes, measurement, score = {}, {}, None
+                if result.ok:
+                    shapes = wave_shapes(path)
+                    measurement = analyze_wav(path)
+                    score = self.phonemes.score(target, result.text, locale)
+                return result, shapes, measurement, score
             finally:
                 path.unlink(missing_ok=True)  # raw audio is discarded by default
 
-        def done(result, error):
+        def done(payload, error):
             if error:
                 self.set_status(error, error=True)
                 return
+            result, shapes, measurement, score = payload
             if not result.ok:
                 self.set_status(result.message, error=True)
                 return
             comparison = compare_words(target, result.text)
-            self.set_status(comparison_text(comparison))
+            self.last_score = score
+            self.last_wave = shapes
+            self.last_vad = measurement
+            message = comparison_text(comparison)
+            if score is not None:
+                message += "  ·  " + score.message
+            self.set_status(message)
             if callback is not None:
                 callback(result, comparison)
 
@@ -543,7 +572,7 @@ class LinguaLab:
         return True
 
     def apply_busy(self, busy: bool) -> None:
-        for view in (self.tutor, self.connect):
+        for view in (self.tutor, self.connect, self.story_view):
             view.set_busy(busy)
 
     def cancel(self) -> None:
@@ -651,6 +680,23 @@ class LinguaLab:
             history = self.messages.get(self.key()) or []
             context = "\n".join(text for role, text in history[-4:] if role == "assistant")
         self._lookup = LookupDialog(self, phrase or "", context)
+
+    def review_weakest(self) -> None:
+        language = self.active_language
+        rows = self.store.weakest_cards(language=language, limit=20)
+        wanted = [row["card_id"] for row in rows]
+        cards = []
+        for topic in self.session.topics(language):
+            for card in self.session.cards(language, topic):
+                if card.id in wanted:
+                    cards.append(card)
+        cards.sort(key=lambda card: wanted.index(card.id))
+        if not cards:
+            self.set_status("No reviewed cards yet. Study a few cards, then the weakest list can start a round.")
+            return
+        self.practice.set_pile(cards)
+        self.tabs.select(self.practice_panel)
+        self.set_status(f"Weakest-cards round: {len(cards)} card(s).")
 
     def word_badge(self, word: str) -> str:
         return self.frequency.badge(self.locale(), word)

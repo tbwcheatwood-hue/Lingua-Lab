@@ -57,7 +57,11 @@ class ProgressView:
         self.canvas.pack(fill="x", pady=(0, 10))
         self.canvas.bind("<Configure>", lambda _: self.draw_chart())
 
-        kit.label(p, "Weakest cards", 13, weight="bold").pack(anchor="w")
+        weak_row = ttk.Frame(p)
+        weak_row.pack(fill="x")
+        kit.label(weak_row, "Weakest cards", 13, weight="bold").pack(side="left")
+        self.weak_button = kit.button(weak_row, "Review weakest", self.app.review_weakest)
+        self.weak_button.pack(side="right")
         self.weak = kit.label(p, "", 10, palette.muted, anchor="w", justify="left", wraplength=680)
         self.weak.pack(fill="x", pady=(3, 6))
         self.weak_list = tk.Text(
@@ -123,8 +127,14 @@ class ProgressView:
         week_reviews = sum(item["reviews"] for item in week)
         week_correct = sum(item["correct"] for item in week)
         reviews = store.review_count()
+        languages = self._languages()
+        known = store.known_count(languages[0] if len(languages) == 1 else None)
 
-        parts = [f"{due} due today", f"Streak: {streak} day{'s' if streak != 1 else ''}"]
+        parts = [
+            f"{due} due today",
+            f"Streak: {streak} day{'s' if streak != 1 else ''}",
+            f"{known} known word{'s' if known != 1 else ''}",
+        ]
         if all_accuracy is not None:
             parts.append(f"Accuracy: {all_accuracy * 100:.0f}% all time")
         if week_reviews:

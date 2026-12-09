@@ -19,6 +19,8 @@ from core.textnorm import (
 )
 from engine import tutor
 from engine.prompts import MODES, SCENARIOS
+from ui.audio_view import WaveformDialog
+from ui.voice import HandsFreeDialog
 from engine.providers import ENGINES, TutorError, models, test_connection
 from engine.speech import STT_CHOICES, STT_VALUES, TTS_CHOICES, TTS_VALUES, SpeechConfig, SpeechError
 
@@ -443,6 +445,7 @@ class PracticeView:
         self.app.kit.button(audio, "Hear it (R)", lambda: self.say(card, slow=False)).pack(side="left")
         self.app.kit.button(audio, "Slow (S)", lambda: self.say(card, slow=True)).pack(side="left", padx=6)
         self.app.kit.button(audio, "Speak it (M)", lambda: self.shadow(card)).pack(side="left")
+        self.app.kit.button(audio, "Hands-free", lambda: HandsFreeDialog(self.app)).pack(side="left", padx=6)
         self.app.kit.button(audio, "Look up (L)", lambda: self.app.lookup(card.back)).pack(side="left", padx=(6, 0))
 
     def say(self, card, slow: bool) -> None:
@@ -452,7 +455,15 @@ class PracticeView:
         self.app.record_and_compare(card.back, on_result=lambda stt, comparison: self.show_comparison(card, stt, comparison))
 
     def show_comparison(self, card, stt, comparison) -> None:
-        self.note.configure(text=f"{comparison_text(comparison)}. Standard spelling: {card.back}")
+        message = f"{comparison_text(comparison)}. Standard spelling: {card.back}"
+        if getattr(self.app, "last_score", None) is not None:
+            message += f"\n{self.app.last_score.message}"
+        self.note.configure(text=message)
+        if getattr(self.app, "last_wave", None):
+            self.clear_actions()
+            self.app.kit.button(
+                self.actions, "Waveform and pitch", lambda: WaveformDialog(self.app, card.back, self.app.last_wave)
+            ).pack(anchor="w")
 
     def rate(self, rating: Rating) -> None:
         card = self.current_card()
@@ -505,6 +516,7 @@ class PracticeView:
         self.app.kit.button(audio, "Hear it (R)", lambda: self.say(card, slow=False)).pack(side="left")
         self.app.kit.button(audio, "Slow (S)", lambda: self.say(card, slow=True)).pack(side="left", padx=6)
         self.app.kit.button(audio, "Speak it (M)", lambda: self.speech_answer(card)).pack(side="left")
+        self.app.kit.button(audio, "Hands-free", lambda: HandsFreeDialog(self.app)).pack(side="left", padx=6)
         entry = ttk.Entry(self.actions, textvariable=self.entry_var, width=34)
         entry.pack(side="left")
         entry.bind("<Return>", lambda _: self.check_drill())
@@ -552,6 +564,14 @@ class PracticeView:
 
     def next_drill(self) -> None:
         self.card_index += 1
+        self.drill_state = None
+        self.show_card()
+
+    def set_pile(self, cards) -> None:
+        """Replace the round with an explicit list, e.g. the weakest cards."""
+        self.pile = list(cards)
+        self.due_count = self.app.session.due_count(self.pile)
+        self.card_index = 0
         self.drill_state = None
         self.show_card()
 
