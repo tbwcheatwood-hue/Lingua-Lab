@@ -11,6 +11,8 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from core.decks import DEFAULT_LANGUAGE, Card, DeckCatalog, catalog
+from core.dictionary import DictionaryIndex
+from core.frequency import FrequencyIndex
 from core.exchange import (
     BackupError,
     create_backup,
@@ -22,7 +24,7 @@ from core.exchange import (
 )
 from core.jobs import JobRunner
 from core.legacy import LegacyError, import_v01
-from core.paths import backups_dir, database_path, exports_dir, legacy_profile_path
+from core.paths import backups_dir, database_path, dictionaries_dir, exports_dir, frequency_dir, legacy_profile_path
 from core.exchange import card_id_for
 from core.scheduler import Rating, Scheduler, scheduler_status, select_scheduler
 from core.storage import Storage
@@ -90,6 +92,8 @@ class LinguaLab:
         self.providers = dict(saved.get("providers") or {})
         self.configs = self.providers
         self.tokens: dict[str, str] = {}
+        self.dictionary = DictionaryIndex(saved.get("dictionary_dir") or dictionaries_dir())
+        self.frequency = FrequencyIndex(saved.get("frequency_dir") or frequency_dir())
 
         root.title(TITLE)
         root.geometry("1010x780")
@@ -138,6 +142,7 @@ class LinguaLab:
         self._after_id = self.root.after(75, self.process_jobs)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.tabs.select(self.practice_panel)
+        self.connect.update_packs()
         if not self._onboarded_done:
             self.practice.show_first_run()
         if self.legacy_note:
@@ -582,6 +587,8 @@ class LinguaLab:
                     "show_corrections": bool(self.show_corrections.get()),
                     "providers": self.providers,
                     "scheduler": self.scheduler_pref,
+                    "dictionary_dir": str(self.dictionary.directory) if self.dictionary.directory else "",
+                    "frequency_dir": str(self.frequency.directory) if self.frequency.directory else "",
                 }
             )
         except (OSError, ValueError) as exc:
@@ -644,6 +651,17 @@ class LinguaLab:
             history = self.messages.get(self.key()) or []
             context = "\n".join(text for role, text in history[-4:] if role == "assistant")
         self._lookup = LookupDialog(self, phrase or "", context)
+
+    def word_badge(self, word: str) -> str:
+        return self.frequency.badge(self.locale(), word)
+
+    def word_status(self, word: str) -> str:
+        return self.store.word_status(self.active_language, word)
+
+    def set_word_status(self, word: str, status: str) -> str:
+        stored = self.store.set_word_status(self.active_language, word, status)
+        self.progress_view.refresh()
+        return stored
 
     def add_card(self, front: str, back: str, tag: str = "lookup") -> int:
         front = " ".join((front or "").split())[:500]
@@ -799,6 +817,7 @@ class LinguaLab:
             self._after_id = None
         self.practice.stop_timers()
         self.save()
+        self.dictionary.close()
         self.store.close()
         self.root.destroy()
 

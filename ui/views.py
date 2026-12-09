@@ -6,6 +6,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from core.decks import NOTES
+from core.dictionary import DictionaryIndex
+from core.frequency import FrequencyIndex
 from core.scheduler import Rating
 from core.textnorm import (
     accepted_answers,
@@ -278,6 +280,8 @@ class PracticeView:
         self.card_tag.pack(fill="x")
         self.front = kit.label(self.study_card, "", 25, palette.ink, palette.card, "bold", wraplength=650, justify="left", anchor="w")
         self.front.pack(fill="x", pady=(6, 4))
+        self.frequency = kit.label(self.study_card, "", 9, palette.muted, palette.card, anchor="w")
+        self.frequency.pack(fill="x")
         self.back = kit.label(self.study_card, "", 15, palette.green, palette.card, wraplength=650, justify="left", anchor="w")
         self.back.pack(fill="x")
         self.example = tk.Text(
@@ -385,6 +389,7 @@ class PracticeView:
     def show_card(self) -> None:
         self.clear_actions()
         self.back.configure(text="")
+        self.frequency.configure(text="")
         self.set_example("")
         self.card_tag.configure(fg=self.app.palette.green)
         drill = self.app.drill.get()
@@ -423,6 +428,7 @@ class PracticeView:
         if card is None or self.app.drill.get() != "Flashcards":
             return
         self.back.configure(text=card.back)
+        self.frequency.configure(text=self.app.word_badge(card.back))
         self.set_example(card.back)
         self.clear_actions()
         for rating in (Rating.AGAIN, Rating.HARD, Rating.GOOD, Rating.EASY):
@@ -539,6 +545,7 @@ class PracticeView:
             comparison = compare_words(card.back, spoken_text)
             self.note.configure(text=comparison_text(comparison))
         self.back.configure(text=f"{message}\nYour answer: {value or '(nothing)'}")
+        self.frequency.configure(text=self.app.word_badge(card.back))
         self.clear_actions()
         self.app.kit.button(self.actions, "Next card", self.next_drill, True).pack(anchor="w")
         self.entry_var.set("")
@@ -727,6 +734,26 @@ class ConnectView:
         self.data_note = kit.label(p, "", 10, palette.muted, anchor="w")
         self.data_note.pack(fill="x", pady=(8, 0))
 
+        ttk.Separator(p).pack(fill="x", pady=(14, 10))
+        kit.label(p, "Offline dictionary and frequency", 15, weight="bold").pack(anchor="w")
+        kit.label(
+            p,
+            "Packs load from your user data folder. Nothing is downloaded. JSON, StarDict and SQLite packs "
+            "work without a model; a frequency list adds Top 1k / 5k / 10k / Rare badges.",
+            10,
+            palette.muted,
+            wraplength=680,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(2, 6))
+        packs_row = ttk.Frame(p)
+        packs_row.pack(fill="x")
+        kit.button(packs_row, "Reload packs", self.reload_packs).pack(side="left")
+        kit.button(packs_row, "Choose dictionary folder…", self.pick_dictionary_folder).pack(side="left", padx=6)
+        kit.button(packs_row, "Choose frequency folder…", self.pick_frequency_folder).pack(side="left")
+        self.packs_note = kit.label(p, "", 10, palette.muted, anchor="w", wraplength=680, justify="left")
+        self.packs_note.pack(fill="x", pady=(8, 0))
+
     # -- provider ----------------------------------------------------------
     def load_engine(self, name: str) -> None:
         cfg = self.app.providers.get(name, {})
@@ -863,6 +890,44 @@ class ConnectView:
         if path:
             self.app.stt_model.set(path)
             self.save_speech()
+
+    # -- offline packs -----------------------------------------------------
+    def update_packs(self) -> None:
+        app = self.app
+        note = f"{app.dictionary.describe()}\n{app.frequency.describe()}"
+        if app.dictionary.errors or app.frequency.errors:
+            note += "\n" + " ".join((app.dictionary.errors + app.frequency.errors)[:3])
+        note += f"\nDictionary folder: {app.dictionary.directory}\nFrequency folder: {app.frequency.directory}"
+        self.packs_note.configure(text=note)
+
+    def reload_packs(self) -> None:
+        app = self.app
+        app.dictionary.close()
+        app.dictionary = DictionaryIndex(app.dictionary.directory)
+        app.frequency = FrequencyIndex(app.frequency.directory)
+        app.dictionary.load()
+        app.frequency.load()
+        self.update_packs()
+        app.save()
+
+    def pick_dictionary_folder(self) -> None:
+        folder = filedialog.askdirectory(parent=self.app.root, title="Choose the dictionary pack folder")
+        if not folder:
+            return
+        self.app.dictionary.close()
+        self.app.dictionary = DictionaryIndex(folder)
+        self.app.dictionary.load()
+        self.update_packs()
+        self.app.save()
+
+    def pick_frequency_folder(self) -> None:
+        folder = filedialog.askdirectory(parent=self.app.root, title="Choose the frequency list folder")
+        if not folder:
+            return
+        self.app.frequency = FrequencyIndex(folder)
+        self.app.frequency.load()
+        self.update_packs()
+        self.app.save()
 
     def set_busy(self, busy: bool) -> None:
         self.engine_box.state(["disabled"] if busy else ["!disabled"])
