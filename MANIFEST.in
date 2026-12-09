@@ -4,7 +4,7 @@ include Launch-Lingua-Lab.sh
 include Launch-Lingua-Lab.command
 include Launch-Lingua-Lab.cmd
 recursive-include decks *.json
-recursive-include docs *.jpg *.png
+recursive-include docs *.jpg *.png *.md
 recursive-include packaging *.sh *.py *
 recursive-include scripts *.py *.sh
 global-exclude __pycache__ *.py[cod] .DS_Store

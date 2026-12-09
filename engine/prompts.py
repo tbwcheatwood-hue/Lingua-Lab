@@ -12,6 +12,8 @@ LEVELS = (
 )
 SCENARIOS = (
     "Order at a café",
+    "Travel plans",
+    "Casual chat",
     "Check into a hotel",
     "Ask for directions",
     "Meet someone new",

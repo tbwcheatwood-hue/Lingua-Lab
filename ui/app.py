@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 import tkinter as tk
 import tkinter.font as tkfont
@@ -25,8 +26,10 @@ from core.paths import backups_dir, database_path, exports_dir, legacy_profile_p
 from core.scheduler import Scheduler, scheduler_status, select_scheduler
 from core.storage import Storage
 from core.study import StudySession
+from core.textnorm import compare_words, comparison_text
 from engine.prompts import LEVELS, MODES, SCENARIOS
 from engine.providers import ENGINES
+from engine.speech import STT_VALUES, TTS_VALUES, SpeechConfig, SpeechError, SpeechService
 from ui.dialogs import ImportDialog
 from ui.shortcuts import Shortcuts
 from ui.theme import PALETTE, apply_style
@@ -63,11 +66,19 @@ class LinguaLab:
         self._alive = True
         self.link_status = "Not tested"
         self.legacy_note = ""
+        self.last_reply: tuple | None = None
+        self._record_target = ""
+        self._record_callback = None
 
         self.store = Storage(self.db_path, self.clock)
         self.scheduler_pref = str(self.store.get_setting("scheduler", "auto"))
         self.scheduler = scheduler or select_scheduler(self.scheduler_pref)
         self.session = StudySession(self.store, self.catalog, self.scheduler, self.clock)
+        self.speech_config = SpeechConfig.from_settings(self.store.get_setting("speech"))
+        self.speech = SpeechService(self.speech_config)
+        self.speech_jobs = JobRunner()
+        self._speech_handlers: dict[int, object] = {}
+        self._speech_cancel: threading.Event | None = None
         self.import_legacy_if_needed()
 
         saved = self.store.settings()
@@ -100,6 +111,11 @@ class LinguaLab:
         self.endpoint = tk.StringVar()
         self.model = tk.StringVar()
         self.token = tk.StringVar()
+        self.tts_choice = tk.StringVar(value=_choice(self.speech_config.tts_engine, TTS_VALUES, "Auto"))
+        self.stt_choice = tk.StringVar(value=_choice(self.speech_config.stt_engine, STT_VALUES, "Auto"))
+        self.piper_model = tk.StringVar(value=self.speech_config.piper_model)
+        self.kokoro_voice = tk.StringVar(value=self.speech_config.kokoro_voice)
+        self.stt_model = tk.StringVar(value=self.speech_config.stt_model)
 
         self.setup_shell()
         self.tutor = TutorView(self, self.tutor_panel)
@@ -285,9 +301,166 @@ class LinguaLab:
         self.tutor.set_status(text, error)
 
     def escape(self) -> None:
+        if self.speech.recording():
+            self.speech.cancel_recording()
+            self.practice.set_recording(False)
+            self.set_status("Recording discarded.")
+            return
+        if self.speech_jobs.busy or self.speech.speaking():
+            self.cancel_speech()
+            self.set_status("Speech stopped.")
+            return
         if self.busy:
             self.cancel()
             self.set_status("Cancelled.")
+
+    # -- speech ------------------------------------------------------------
+    def locale(self) -> str:
+        deck = self.catalog.deck(self.active_language)
+        return deck.target_locale if deck else (self.active_language or "en")
+
+    def spoken_part(self, reply) -> str:
+        """The part of a tutor reply that is in the target language."""
+        if reply.data:
+            if reply.kind == "roleplay":
+                return (reply.data.get("reply") or reply.text).strip()
+            if reply.kind == "correction":
+                return (reply.data.get("corrected") or reply.text).strip()
+        return reply.text.strip()
+
+    def save_speech(self) -> None:
+        config = SpeechConfig(
+            tts_engine=TTS_VALUES.get(self.tts_choice.get(), "auto"),
+            piper_model=self.piper_model.get().strip(),
+            kokoro_voice=self.kokoro_voice.get().strip() or "af_heart",
+            stt_engine=STT_VALUES.get(self.stt_choice.get(), "auto"),
+            stt_model=self.stt_model.get().strip(),
+            whisper_binary=self.speech_config.whisper_binary,
+            cache_limit_mb=self.speech_config.cache_limit_mb,
+            input_device=self.speech_config.input_device,
+        )
+        self.speech_config = config
+        self.speech.config = config
+        try:
+            self.store.set_setting("speech", config.to_settings())
+        except (OSError, ValueError) as exc:
+            self.set_status(f"Could not save speech settings: {exc}", error=True)
+
+    def run_speech_job(self, work, done) -> None:
+        generation = self.speech_jobs.submit(work, "speech")
+        self._speech_handlers[generation] = done
+
+    def cancel_speech(self) -> None:
+        if self._speech_cancel is not None:
+            self._speech_cancel.set()
+        self.speech_jobs.cancel()
+        self._speech_handlers.clear()
+        self.speech.stop()
+        self.speech.cancel_recording()
+        self.practice.set_recording(False)
+
+    def speak(self, text: str, slow: bool = False, note_owner=None) -> None:
+        text = " ".join((text or "").split())[:600]
+        if not text:
+            self.set_status("There is nothing to speak yet.", error=True)
+            return
+        self.speech.stop()
+        cancel = threading.Event()
+        self._speech_cancel = cancel
+        speed = 0.75 if slow else 1.0
+        locale = self.locale()
+
+        def work():
+            result = self.speech.synthesize(text, locale, speed, cancel)
+            if result.ok and not cancel.is_set():
+                self.speech.play(result.path)
+            return result
+
+        def done(result, error):
+            if error:
+                self.set_status(error, error=True)
+                return
+            if not result.ok:
+                self.set_status(result.message, error=True)
+                if note_owner is not None and hasattr(note_owner, "note"):
+                    note_owner.note.configure(text=result.message)
+                return
+            suffix = " at 0.75× speed" if slow else ""
+            self.set_status(f"Playing with {result.engine}{suffix}.")
+
+        self.run_speech_job(work, done)
+
+    def replay_last(self, slow: bool = False) -> None:
+        if not self.last_reply or not self.last_reply[1]:
+            self.set_status("No tutor reply to replay yet. Ask the tutor first.", error=True)
+            return
+        self.speak(self.last_reply[1], slow=slow)
+
+    def shadow_last(self) -> None:
+        if not self.last_reply or not self.last_reply[1]:
+            self.set_status("No tutor reply to shadow yet. Ask the tutor first.", error=True)
+            return
+        self.record_and_compare(self.last_reply[1])
+
+    def record_and_compare(self, target: str, on_result=None) -> None:
+        if not (target or "").strip():
+            self.set_status("There is nothing to compare yet.", error=True)
+            return
+        if self.speech.recording():
+            self.finish_recording(target, on_result)
+            return
+        self.speech.stop()
+        try:
+            self.speech.start_recording()
+        except SpeechError as exc:
+            self.practice.set_recording(False)
+            self.set_status(str(exc), error=True)
+            return
+        self._record_target = target
+        self._record_callback = on_result
+        self.practice.set_recording(True)
+        self.set_status("Recording… press M again or Esc to stop.")
+
+    def toggle_recording(self, target: str | None = None, on_result=None) -> None:
+        self.record_and_compare(target or (self.last_reply[1] if self.last_reply else ""), on_result)
+
+    def finish_recording(self, target: str | None = None, on_result=None) -> None:
+        try:
+            path = self.speech.stop_recording()
+        except SpeechError as exc:
+            self.practice.set_recording(False)
+            self.set_status(str(exc), error=True)
+            return
+        finally:
+            self.practice.set_recording(False)
+        if path is None:
+            return
+        target = target or self._record_target
+        callback = on_result or self._record_callback
+        cancel = threading.Event()
+        self._speech_cancel = cancel
+        locale = self.locale()
+
+        def work():
+            try:
+                return self.speech.transcribe(path, locale, cancel)
+            finally:
+                path.unlink(missing_ok=True)  # raw audio is discarded by default
+
+        def done(result, error):
+            if error:
+                self.set_status(error, error=True)
+                return
+            if not result.ok:
+                self.set_status(result.message, error=True)
+                return
+            comparison = compare_words(target, result.text)
+            self.set_status(comparison_text(comparison))
+            if callback is not None:
+                callback(result, comparison)
+
+        self.set_status("Transcribing…")
+        self.run_speech_job(work, done)
 
     # -- jobs --------------------------------------------------------------
     def run_job(self, work, done, label: str = "") -> bool:
@@ -319,6 +492,11 @@ class LinguaLab:
             self.apply_busy(False)
             if done is not None:
                 done(result.value, result.error)
+        speech = self.speech_jobs.poll()
+        if speech is not None and not speech.cancelled:
+            done = self._speech_handlers.pop(speech.generation, None)
+            if done is not None:
+                done(speech.value, speech.error)
         self.root.after(75, self.process_jobs)
 
     # -- settings ----------------------------------------------------------
@@ -500,6 +678,13 @@ class LinguaLab:
         self.save()
         self.store.close()
         self.root.destroy()
+
+
+def _choice(value: str, mapping: dict[str, str], default: str) -> str:
+    for label, stored in mapping.items():
+        if stored == value:
+            return label
+    return default
 
 
 def main() -> None:

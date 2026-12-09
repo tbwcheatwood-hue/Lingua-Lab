@@ -11,18 +11,22 @@ from engine.providers import (
     DEFAULT_ENGINE,
     ENGINES,
     PROVIDERS,
+    ConnectionCheck,
     Provider,
     ProviderConfig,
     chat,
+    chat_structured,
     config_for,
     get_provider,
     is_cloud_tag,
     models,
+    test_connection,
 )
 
 __all__ = [
     "DEFAULT_ENGINE",
     "ENGINES",
+    "ConnectionCheck",
     "LEVELS",
     "MODES",
     "PROVIDERS",
@@ -31,6 +35,7 @@ __all__ = [
     "SCENARIOS",
     "TutorError",
     "chat",
+    "chat_structured",
     "config_for",
     "get_provider",
     "instruction",
@@ -38,4 +43,5 @@ __all__ = [
     "models",
     "origin",
     "request",
+    "test_connection",
 ]

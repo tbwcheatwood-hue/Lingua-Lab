@@ -79,9 +79,20 @@ Reviews are scheduled with FSRS when the optional `fsrs` package is installed (t
 
 1. **LM Studio:** make a multilingual chat/instruct model available. In **Developer**, start the local server. Default: `http://127.0.0.1:1234`. [Server guide](https://lmstudio.ai/docs/developer/core/server).
 2. **Ollama:** install a local chat model and start the app, or run `ollama serve`. Default: `http://127.0.0.1:11434`. [API guide](https://docs.ollama.com/api/chat).
-3. In Lingua Lab, open **Connection**, pick the provider, click **Refresh models**, and choose a model. If the list is unavailable but you know the exact model ID, enter it manually.
+3. **OpenAI-compatible:** any local server with `/v1/models` and `/v1/chat/completions`, for example llama.cpp. Default: `http://127.0.0.1:8080`. The token field is optional.
+4. In Lingua Lab, open **Connection**, pick the provider, click **Refresh models**, and choose a model. If the list is unavailable but you know the exact model ID, enter it manually. **Test connection** reports the server and the selected model separately: reachable, model missing, or model answered.
+
+Role-play and writing correction ask for a JSON schema (`response_format` for OpenAI-style servers, `format` for Ollama) and validate the reply. A model that ignores the schema still produces a readable plain-text answer. Role-play covers a café, travel, casual chat, hotels, directions, introductions and markets.
 
 Private LAN addresses are also supported. Only use a server you trust; it receives your tutor prompts. The app has no telemetry and rejects recognizable cloud model tags. For a server token, prefer localhost or HTTPS; tokens stay in memory only. Tutor transcripts disappear when the window closes.
+
+## Speech (optional)
+
+Local text-to-speech via **Piper**, **Kokoro** or a system voice (`espeak-ng`), with normal and 0.75× playback, and local speech recognition via **faster-whisper** or **whisper.cpp**. Install one with `python3 -m pip install -e ".[ai-speech]"` and choose the engine in **Connection → Speech**. The app never downloads a model and never sends audio anywhere.
+
+Use **Hear it** / **Replay reply** (R), **Slow** (S) and **Speak it** (M) on a revealed flashcard or a tutor reply. A red recording indicator shows while the microphone is open, the raw audio is deleted after transcription, and the window shows what the recognizer heard with the words that differ. That is a transcription match, not a pronunciation score. Generated audio is cached with a size limit and a **Clear audio cache** button. Missing engines are named in the Speech lines, not hidden.
+
+Model setup, licenses (Piper GPL-3.0, espeak-ng GPL-3.0, Kokoro Apache-2.0, faster-whisper and whisper.cpp MIT, and the terms of each voice or model file) and troubleshooting are in [docs/SETUP.md](docs/SETUP.md).
 
 ## Data
 
@@ -124,6 +135,8 @@ Export the current deck as JSON, or the progress as JSON or CSV, from **Connecti
 | `ui/` | Window, views, widgets and shortcuts |
 | `decks/` | Versioned JSON starter decks |
 | `engines.py`, `lessons.py` | Compatibility shims for the v0.1 import paths |
+| `engine/speech.py` | Optional local TTS, playback, recording, transcription and the audio cache |
+| `docs/SETUP.md` | Provider, speech, data and troubleshooting guide |
 | `test_lingua.py` | Offline study, both API protocols, and native UI checks |
 | `packaging/` | Debian builder, desktop entry, icon and shortcut command |
 | `packaging/verify-deb.sh` | Verifies a built `.deb` from a throwaway root |

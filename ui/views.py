@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import random
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from core.decks import NOTES
 from core.scheduler import Rating
-from engine.prompts import MODES, SCENARIOS, instruction
-from engine.providers import ENGINES, TutorError, chat, models
+from core.textnorm import comparison_text
+from engine import tutor
+from engine.prompts import MODES, SCENARIOS
+from engine.providers import ENGINES, TutorError, models, test_connection
+from engine.speech import STT_CHOICES, STT_VALUES, TTS_CHOICES, TTS_VALUES, SpeechConfig, SpeechError
 
 HINT = {
     "Conversation": "Say hello in your target language, or click Start with AI for an opening question.",
@@ -29,6 +32,7 @@ class TutorView:
     def _build(self) -> None:
         p = self.frame
         kit = self.app.kit
+        palette = self.app.palette
         row = ttk.Frame(p)
         row.pack(fill="x", pady=(0, 10))
         self.mode_box = kit.combo(row, self.app.mode, MODES, 18, self.app.change_context)
@@ -47,10 +51,10 @@ class TutorView:
         self.transcript.configure(yscrollcommand=scroll.set)
         self.transcript.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
-        self.transcript.tag_configure("head", foreground=self.app.palette.green, font=(kit.family, 9, "bold"), spacing1=6)
+        self.transcript.tag_configure("head", foreground=palette.green, font=(kit.family, 9, "bold"), spacing1=6)
         self.transcript.tag_configure("body", spacing3=9)
 
-        self.status = kit.label(p, "Ready", fg=self.app.palette.muted, anchor="w", justify="left", wraplength=680)
+        self.status = kit.label(p, "Ready", fg=palette.muted, anchor="w", justify="left", wraplength=680)
         self.status.pack(fill="x", pady=(8, 5))
 
         composer = ttk.Frame(p)
@@ -60,11 +64,11 @@ class TutorView:
             height=3,
             wrap="word",
             font=(kit.family, 12),
-            bg=self.app.palette.card,
-            fg=self.app.palette.ink,
+            bg=palette.card,
+            fg=palette.ink,
             padx=8,
             pady=6,
-            highlightbackground=self.app.palette.border,
+            highlightbackground=palette.border,
             highlightthickness=1,
             relief="flat",
             undo=True,
@@ -75,11 +79,22 @@ class TutorView:
             self.draft.bind("<Command-Return>", lambda _: self.send() or "break")
         self.send_button = kit.button(composer, "Send", self.send, True)
         self.send_button.pack(side="right", padx=(8, 0))
+
+        speech = ttk.Frame(p)
+        speech.pack(fill="x", pady=(7, 0))
+        self.replay_button = kit.button(speech, "Replay reply (R)", lambda: self.app.replay_last())
+        self.replay_button.pack(side="left")
+        self.slow_button = kit.button(speech, "Slow (S)", lambda: self.app.replay_last(slow=True))
+        self.slow_button.pack(side="left", padx=(6, 0))
+        self.speak_button = kit.button(speech, "Shadow reply (M)", lambda: self.app.shadow_last())
+        self.speak_button.pack(side="left", padx=(6, 0))
+        self.speech_note = kit.label(speech, "", 9, palette.muted, anchor="w", justify="left", wraplength=360)
+        self.speech_note.pack(side="left", padx=(10, 0))
         kit.label(
             p,
             "Type a reply or paste text from your dictation app. Ctrl / ⌘ + Enter sends.",
             9,
-            self.app.palette.muted,
+            palette.muted,
         ).pack(anchor="w", pady=(6, 0))
 
     def render(self) -> None:
@@ -93,7 +108,8 @@ class TutorView:
             hint = HINT[app.mode.get()].format(scenario=app.scenario.get())
             w.insert(
                 "end",
-                hint + "\n\nSet up LM Studio or Ollama in Connection first. Offline practice doesn’t need a model.\n",
+                hint + "\n\nSet up LM Studio, Ollama or an OpenAI-compatible server in Connection first. "
+                "Offline practice doesn’t need a model.\n",
                 "body",
             )
         for role, value in history:
@@ -109,6 +125,9 @@ class TutorView:
         state = ["disabled"] if busy else ["!disabled"]
         for widget in (self.send_button, self.start_button, self.clear_button):
             widget.state(state)
+
+    def update_speech_note(self, text: str, error: bool = False) -> None:
+        self.speech_note.configure(text=text, fg=self.app.palette.red if error else self.app.palette.muted)
 
     def new_chat(self) -> None:
         if self.app.busy:
@@ -146,17 +165,25 @@ class TutorView:
             app.connect.conn_note.configure(text="Refresh models and choose a chat or instruct model.", fg=app.palette.red)
             return
         key = app.key()
-        system = instruction(*key)
+        mode = app.mode.get()
         prior = app.messages.get(key, [])
         updated = [*prior, ("user", value)]
-        args = (*app.current_server(), app.model.get(), system, updated)
+        engine, base, token, model = (*app.current_server(), app.model.get())
+        language, level, scenario = key[0], key[1], key[3]
         app.messages[key] = updated
         self.render()
         if starter is None:
             self.draft.delete("1.0", "end")
-        self.set_status(f"Waiting for {args[0]}… First replies can take a little longer.")
+        self.set_status(f"Waiting for {engine}… First replies can take a little longer.")
 
-        def done(result, error):
+        def work():
+            if mode == "Role-play":
+                return tutor.ask("roleplay", engine, base, token, model, language, level, scenario, updated)
+            if mode == "Correct my writing":
+                return tutor.ask("correction", engine, base, token, model, language, level, scenario, updated)
+            return tutor.plain_reply(engine, base, token, model, language, level, mode, scenario, updated)
+
+        def done(reply, error):
             if error:
                 app.messages[key] = prior
                 if app.key() == key:
@@ -165,18 +192,20 @@ class TutorView:
                         self.draft.insert("1.0", value)
                 self.set_status(error, error=True)
                 return
-            app.messages[key] = [*updated, ("assistant", result)][-40:]
-            app.session.bump_ai_replies(key[0])
+            text = reply.display()
+            app.messages[key] = [*updated, ("assistant", text)][-40:]
             if app.key() == key:
+                app.last_reply = (key, app.spoken_part(reply))
                 self.render()
+            app.session.bump_ai_replies(key[0])
             app.practice.update_progress()
             self.set_status("Ready")
 
-        app.run_job(lambda: chat(*args), done, label="chat")
+        app.run_job(work, done, label="chat")
 
 
 class PracticeView:
-    """Offline flashcards, quizzes and the four review answers."""
+    """Offline flashcards, quizzes, dictation and the four review answers."""
 
     def __init__(self, app, frame: ttk.Frame) -> None:
         self.app = app
@@ -201,6 +230,8 @@ class PracticeView:
         self.cards_button.pack(side="left", padx=7)
         self.quiz_button = kit.button(row, "Quick quiz", self.start_quiz, True)
         self.quiz_button.pack(side="left")
+        self.record_indicator = kit.label(row, "", 10, palette.red, weight="bold")
+        self.record_indicator.pack(side="right")
         self.progress_label = kit.label(p, "", 10, palette.muted, anchor="w")
         self.progress_label.pack(fill="x", pady=(3, 12))
 
@@ -241,10 +272,11 @@ class PracticeView:
         self.due_count = app.session.due_count(self.pile)
         self.card_index = 0
         self.update_progress()
-        note = app.catalog.note(language) if app.catalog.deck(language) else NOTES.get(
-            language, "Practice at your own pace. Cards you miss return sooner."
+        self.note.configure(
+            text=app.catalog.note(language)
+            if app.catalog.deck(language)
+            else NOTES.get(language, "Practice at your own pace. Cards you miss return sooner.")
         )
-        self.note.configure(text=note)
         self.show_card()
 
     def clear_actions(self) -> None:
@@ -284,6 +316,24 @@ class PracticeView:
                 lambda r=rating: self.rate(r),
                 rating == Rating.GOOD,
             ).pack(side="left", padx=(0, 6))
+        audio = ttk.Frame(self.study_card, style="Card.TFrame")
+        audio.pack(fill="x", pady=(8, 0))
+        self.app.kit.button(audio, "Hear it (R)", lambda: self.say(card, slow=False)).pack(side="left")
+        self.app.kit.button(audio, "Slow (S)", lambda: self.say(card, slow=True)).pack(side="left", padx=6)
+        self.app.kit.button(audio, "Speak it (M)", lambda: self.shadow(card)).pack(side="left")
+
+    def say(self, card, slow: bool) -> None:
+        self.app.speak(card.back, slow=slow, note_owner=self)
+
+    def shadow(self, card) -> None:
+        self.app.record_and_compare(card.back, on_result=lambda stt, comparison: self.show_comparison(card, stt, comparison))
+
+    def show_comparison(self, card, stt, comparison) -> None:
+        text = comparison_text(comparison)
+        if not comparison["matched"] == comparison["total"]:
+            self.note.configure(text=f"{text}. Standard spelling: {card.back}")
+        else:
+            self.note.configure(text=f"{text}. Standard spelling: {card.back}")
 
     def rate(self, rating: Rating) -> None:
         if self.card_index >= len(self.pile):
@@ -336,21 +386,29 @@ class PracticeView:
         self.q_index += 1
         self.show_question()
 
+    # -- speech state ------------------------------------------------------
+    def set_recording(self, recording: bool) -> None:
+        self.record_indicator.configure(text="● RECORDING — press M or Esc to stop" if recording else "")
+
     def stop_timers(self) -> None:
-        """Speech and audio stops are owned by the speech view in a later phase."""
+        self.app.speech.stop()
+        self.app.speech.cancel_recording()
+        self.set_recording(False)
 
     def set_busy(self, busy: bool) -> None:
         """Practice does not use the network, so nothing is disabled."""
 
 
 class ConnectView:
-    """Provider and model setup, plus data tools."""
+    """Provider, speech and data setup."""
 
     def __init__(self, app, frame: ttk.Frame) -> None:
         self.app = app
         self.frame = frame
         self._build()
+        self.refresh_speech()
 
+    # -- construction ------------------------------------------------------
     def _build(self) -> None:
         p = self.frame
         kit = self.app.kit
@@ -380,15 +438,17 @@ class ConnectView:
         row.pack(fill="x", pady=10)
         self.scan_button = kit.button(row, "Refresh models", self.scan_models, True)
         self.scan_button.pack(side="left")
-        kit.button(row, "Save settings", self.save_connection).pack(side="left", padx=8)
+        self.test_button = kit.button(row, "Test connection", self.test_model)
+        self.test_button.pack(side="left", padx=8)
+        kit.button(row, "Save settings", self.save_connection).pack(side="left")
         self.conn_note = kit.label(p, "", 11, palette.muted, anchor="w", wraplength=680, justify="left")
         self.conn_note.pack(fill="x", pady=(0, 8))
         kit.label(
             p,
             "LM Studio: open Developer → Start server.\n"
             "Ollama: start the app or run ollama serve; install a chat model first.\n"
-            "By default both connect to this machine. Use a trusted private address for a LAN server.\n"
-            "Tokens are kept in memory only. Conversations aren’t saved to disk.",
+            "OpenAI-compatible: any local server with /v1/models and /v1/chat/completions, for example llama.cpp.\n"
+            "Addresses must be loopback or a private LAN address. Tokens stay in memory only.",
             10,
             palette.muted,
             anchor="w",
@@ -396,7 +456,49 @@ class ConnectView:
             wraplength=680,
         ).pack(fill="x")
 
-        ttk.Separator(p).pack(fill="x", pady=(18, 12))
+        ttk.Separator(p).pack(fill="x", pady=(14, 10))
+        kit.label(p, "Speech (optional, local only)", 15, weight="bold").pack(anchor="w")
+        kit.label(
+            p,
+            "Speech needs a local voice or recognizer you installed yourself. The app never downloads a model.",
+            10,
+            palette.muted,
+            wraplength=680,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(2, 8))
+        speech = ttk.Frame(p)
+        speech.pack(fill="x")
+        speech.columnconfigure(1, weight=1)
+        self.tts_box = kit.combo(speech, self.app.tts_choice, TTS_CHOICES, 18, self.save_speech)
+        self.stt_box = kit.combo(speech, self.app.stt_choice, STT_CHOICES, 18, self.save_speech)
+        self.piper_entry = ttk.Entry(speech, textvariable=self.app.piper_model)
+        self.kokoro_entry = ttk.Entry(speech, textvariable=self.app.kokoro_voice)
+        self.stt_entry = ttk.Entry(speech, textvariable=self.app.stt_model)
+        index = 0
+        for label, widget in (
+            ("TEXT TO SPEECH", self.tts_box),
+            ("PIPER MODEL (.onnx)", self.piper_entry),
+            ("KOKORO VOICE", self.kokoro_entry),
+            ("SPEECH TO TEXT", self.stt_box),
+            ("WHISPER MODEL", self.stt_entry),
+        ):
+            kit.label(speech, label, 9, palette.muted, weight="bold").grid(row=index, column=0, sticky="w", padx=(0, 12), pady=3)
+            widget.grid(row=index, column=1, sticky="ew", pady=3)
+            index += 1
+        picker = ttk.Frame(p)
+        picker.pack(fill="x", pady=(6, 0))
+        kit.button(picker, "Choose Piper model…", self.pick_piper).pack(side="left")
+        kit.button(picker, "Choose whisper model…", self.pick_stt).pack(side="left", padx=6)
+        self.speech_status = kit.label(p, "", 10, palette.muted, anchor="w", wraplength=680, justify="left")
+        self.speech_status.pack(fill="x", pady=(8, 0))
+        cache = ttk.Frame(p)
+        cache.pack(fill="x", pady=(6, 0))
+        kit.button(cache, "Clear audio cache", self.clear_cache).pack(side="left")
+        self.cache_label = kit.label(cache, "", 10, palette.muted)
+        self.cache_label.pack(side="left", padx=10)
+
+        ttk.Separator(p).pack(fill="x", pady=(14, 10))
         kit.label(p, "Your data", 15, weight="bold").pack(anchor="w")
         kit.label(
             p,
@@ -419,6 +521,7 @@ class ConnectView:
         self.data_note = kit.label(p, "", 10, palette.muted, anchor="w")
         self.data_note.pack(fill="x", pady=(8, 0))
 
+    # -- provider ----------------------------------------------------------
     def load_engine(self, name: str) -> None:
         cfg = self.app.providers.get(name, {})
         self.app.endpoint.set(cfg.get("address", ENGINES[name][0]))
@@ -485,9 +588,78 @@ class ConnectView:
 
         app.run_job(lambda: models(*args), done, label="models")
 
+    def test_model(self) -> None:
+        app = self.app
+        if app.busy:
+            return
+        app.save()
+        args = (*app.current_server(), app.model.get().strip())
+        self.conn_note.configure(text="Testing the server and the selected model…", fg=app.palette.muted)
+        self.update_badge("Testing")
+
+        def done(check, error):
+            if error:
+                self.conn_note.configure(text=error, fg=app.palette.red)
+                self.update_badge("Unavailable")
+                return
+            if check.reachable and check.answered:
+                badge, colour = "Model answered", app.palette.green
+            elif check.reachable:
+                badge, colour = "Server reached", app.palette.muted
+            else:
+                badge, colour = "Unavailable", app.palette.red
+            self.update_badge(badge)
+            self.conn_note.configure(text=check.message, fg=colour)
+            if check.models and not self.model_box.cget("values"):
+                self.model_box.configure(values=list(check.models))
+
+        app.run_job(lambda: test_connection(*args), done, label="test")
+
+    # -- speech ------------------------------------------------------------
+    def save_speech(self) -> None:
+        self.app.save_speech()
+        self.refresh_speech()
+
+    def refresh_speech(self) -> None:
+        availability = self.app.speech.availability()
+        lines = [availability.tts_detail if not availability.tts else f"Voice: {availability.tts_engine} is ready.",
+                 availability.playback_detail,
+                 availability.stt_detail if not availability.stt else f"Recognizer: {availability.stt_engine} is ready.",
+                 availability.recorder_detail]
+        self.speech_status.configure(text="\n".join(line for line in lines if line))
+        self.cache_label.configure(text=f"Audio cache: {availability.cache_mb:.1f} MB")
+        self.app.tutor.update_speech_note("" if availability.tts else "Speech is unavailable; see Connection.")
+
+    def clear_cache(self) -> None:
+        removed, freed = self.app.speech.clear_cache()
+        self.cache_label.configure(text=f"Audio cache: {self.app.speech.cache_size_mb():.1f} MB")
+        self.conn_note.configure(
+            text=f"Removed {removed} cached audio file(s), {freed / (1024 * 1024):.1f} MB.",
+            fg=self.app.palette.muted,
+        )
+
+    def pick_piper(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.app.root, title="Choose a Piper voice model", filetypes=[("ONNX model", "*.onnx")]
+        )
+        if path:
+            self.app.piper_model.set(path)
+            self.save_speech()
+
+    def pick_stt(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.app.root,
+            title="Choose a whisper model",
+            filetypes=[("Whisper model", "*.bin *.gguf *.pt"), ("All files", "*")],
+        )
+        if path:
+            self.app.stt_model.set(path)
+            self.save_speech()
+
     def set_busy(self, busy: bool) -> None:
         self.engine_box.state(["disabled"] if busy else ["!disabled"])
         self.scan_button.state(["disabled"] if busy else ["!disabled"])
+        self.test_button.state(["disabled"] if busy else ["!disabled"])
 
 
-__all__ = ["ConnectView", "PracticeView", "TutorView", "TutorError"]
+__all__ = ["ConnectView", "PracticeView", "TutorView", "SpeechConfig", "SpeechError", "TutorError"]

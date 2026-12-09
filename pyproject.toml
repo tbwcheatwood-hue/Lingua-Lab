@@ -33,6 +33,7 @@ dependencies = [
 tts = [
   "piper-tts>=1.2.0",
   "kokoro>=0.9.4",
+  "soundfile>=0.12",
 ]
 # Optional offline speech recognition.
 stt = [
@@ -41,6 +42,7 @@ stt = [
 ai-speech = [
   "piper-tts>=1.2.0",
   "kokoro>=0.9.4",
+  "soundfile>=0.12",
   "faster-whisper>=1.0.3",
 ]
 # Reading newer zstd-compressed Anki archives. Anki import explains the
