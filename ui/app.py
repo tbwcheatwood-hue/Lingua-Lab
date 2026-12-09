@@ -38,7 +38,9 @@ from engine.speech import STT_VALUES, TTS_VALUES, SpeechConfig, SpeechError, Spe
 from engine.vad import analyze_wav, wave_shapes
 from ui.conjugation import ConjugationView
 from ui.dialogs import ImportDialog, LookupDialog
+from ui.media import MediaView
 from ui.progress import ALL_DECKS, ProgressView
+from ui.reader import ReaderView
 from ui.stories import StoryView
 from ui.shortcuts import Shortcuts
 from ui.theme import PALETTE, apply_style
@@ -145,6 +147,8 @@ class LinguaLab:
         self.connect = ConnectView(self, self.connect_panel)
         self.conjugation_view = ConjugationView(self, self.conjugation_panel)
         self.story_view = StoryView(self, self.stories_panel)
+        self.reader_view = ReaderView(self, self.reader_panel)
+        self.media_view = MediaView(self, self.media_panel)
         self.expose_widgets()
 
         self.connect.load_engine(self.last_engine)
@@ -235,6 +239,8 @@ class LinguaLab:
         self.connect_panel = ttk.Frame(self.tabs, padding=14)
         self.conjugation_panel = ttk.Frame(self.tabs, padding=14)
         self.stories_panel = ttk.Frame(self.tabs, padding=14)
+        self.reader_panel = ttk.Frame(self.tabs, padding=14)
+        self.media_panel = ttk.Frame(self.tabs, padding=14)
         for panel, title in (
             (self.tutor_panel, "01  AI tutor"),
             (self.practice_panel, "02  Offline practice"),
@@ -242,6 +248,8 @@ class LinguaLab:
             (self.connect_panel, "04  Connection"),
             (self.conjugation_panel, "05  Conjugation"),
             (self.stories_panel, "06  Stories"),
+            (self.reader_panel, "07  Reader"),
+            (self.media_panel, "08  Media"),
         ):
             self.tabs.add(panel, text=title)
 
@@ -292,8 +300,11 @@ class LinguaLab:
 
     def on_tab_changed(self) -> None:
         try:
-            if self.tabs.index(self.tabs.select()) == self.tabs.index(self.progress_panel):
+            selected = self.tabs.index(self.tabs.select())
+            if selected == self.tabs.index(self.progress_panel):
                 self.progress_view.refresh()
+            elif selected == self.tabs.index(self.reader_panel):
+                self.reader_view.refresh_text()
         except (tk.TclError, ValueError):
             pass
 
@@ -709,7 +720,7 @@ class LinguaLab:
         self.progress_view.refresh()
         return stored
 
-    def add_card(self, front: str, back: str, tag: str = "lookup") -> int:
+    def add_card(self, front: str, back: str, tag: str = "lookup", *, audio: str = "", image: str = "") -> int:
         front = " ".join((front or "").split())[:500]
         back = " ".join((back or "").split())[:500]
         if not front or not back:
@@ -721,6 +732,8 @@ class LinguaLab:
             "back": back,
             "accept": [],
             "tags": [tag],
+            "audio": audio,
+            "image": image,
         }
         added, _skipped = self.store.add_cards([card], "imported", language, "Imported", tag)
         if added:
