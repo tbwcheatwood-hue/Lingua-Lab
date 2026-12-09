@@ -85,12 +85,13 @@ class ServerTests(unittest.TestCase):
             app.tabs.select(app.practice_panel)
             app.actions.winfo_children()[0].invoke()
             self.assertEqual(app.back.cget("text"), "Hola")
-            app.actions.winfo_children()[1].invoke()
-            self.assertIn("1 cards reviewed", app.progress_label.cget("text"))
+            good = next(w for w in app.actions.winfo_children() if "Good" in w.cget("text"))
+            good.invoke()
+            self.assertIn("1 cards in review", app.progress_label.cget("text"))
             app.quiz_button.invoke()
-            for english, target in app.quiz:
+            for card in app.quiz:
                 options = app.actions.winfo_children()
-                next(w for w in options if w.cget("text") == target).invoke()
+                next(w for w in options if w.cget("text") == card.back).invoke()
                 app.actions.winfo_children()[0].invoke()
             self.assertIn("6 out of 6", app.front.cget("text"))
             app.tabs.select(app.connect_panel)
@@ -116,9 +117,10 @@ class ServerTests(unittest.TestCase):
             app.tabs.select(app.practice_panel)
             app.actions.winfo_children()[0].invoke()
             self.assertEqual(app.back.cget("text"), "こんにちは")
-            self.assertNotIn("secret-local-token", path.read_text())
-            self.assertEqual(read_profile(path)["ai_replies"]["Spanish (Latin America)"], 2)
-            self.assertEqual(read_profile(path)["scores"]["Spanish (Latin America)"]["First words"], 6)
+            raw = path.with_suffix(".db").read_bytes().decode("utf-8", "ignore")
+            self.assertNotIn("secret-local-token", raw)
+            self.assertEqual(app.store.counter("ai_replies:Spanish (Latin America)"), 2)
+            self.assertEqual(app.store.quiz_best("Spanish (Latin America)", "First words"), 6)
 
     def wait(self, root, app):
         deadline = time.monotonic() + 5

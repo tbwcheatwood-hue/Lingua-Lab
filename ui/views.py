@@ -5,8 +5,8 @@ import random
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from core.decks import LANGUAGES, NOTES, TOPICS, deck
-from core.scheduler import LadderScheduler, Rating
+from core.decks import NOTES
+from core.scheduler import Rating
 from engine.prompts import MODES, SCENARIOS, instruction
 from engine.providers import ENGINES, TutorError, chat, models
 
@@ -26,7 +26,6 @@ class TutorView:
         self._build()
         self.render()
 
-    # -- construction ------------------------------------------------------
     def _build(self) -> None:
         p = self.frame
         kit = self.app.kit
@@ -50,7 +49,6 @@ class TutorView:
         scroll.pack(side="right", fill="y")
         self.transcript.tag_configure("head", foreground=self.app.palette.green, font=(kit.family, 9, "bold"), spacing1=6)
         self.transcript.tag_configure("body", spacing3=9)
-        self.transcript.tag_configure("note", foreground=self.app.palette.muted, font=(kit.family, 9))
 
         self.status = kit.label(p, "Ready", fg=self.app.palette.muted, anchor="w", justify="left", wraplength=680)
         self.status.pack(fill="x", pady=(8, 5))
@@ -84,7 +82,6 @@ class TutorView:
             self.app.palette.muted,
         ).pack(anchor="w", pady=(6, 0))
 
-    # -- rendering ---------------------------------------------------------
     def render(self) -> None:
         app = self.app
         w = self.transcript
@@ -113,7 +110,6 @@ class TutorView:
         for widget in (self.send_button, self.start_button, self.clear_button):
             widget.state(state)
 
-    # -- actions -----------------------------------------------------------
     def new_chat(self) -> None:
         if self.app.busy:
             return
@@ -158,8 +154,7 @@ class TutorView:
         self.render()
         if starter is None:
             self.draft.delete("1.0", "end")
-        name = args[0]
-        self.set_status(f"Waiting for {name}… First replies can take a little longer.")
+        self.set_status(f"Waiting for {args[0]}… First replies can take a little longer.")
 
         def done(result, error):
             if error:
@@ -171,9 +166,7 @@ class TutorView:
                 self.set_status(error, error=True)
                 return
             app.messages[key] = [*updated, ("assistant", result)][-40:]
-            replies = app.data.setdefault("ai_replies", {})
-            replies[key[0]] = replies.get(key[0], 0) + 1
-            app.save()
+            app.session.bump_ai_replies(key[0])
             if app.key() == key:
                 self.render()
             app.practice.update_progress()
@@ -183,16 +176,15 @@ class TutorView:
 
 
 class PracticeView:
-    """Offline flashcards and quizzes."""
+    """Offline flashcards, quizzes and the four review answers."""
 
     def __init__(self, app, frame: ttk.Frame) -> None:
         self.app = app
         self.frame = frame
-        self.scheduler = LadderScheduler()
-        self.pile: list[tuple[str, str]] = []
+        self.pile: list = []
         self.card_index = 0
         self.due_count = 0
-        self.quiz: list[tuple[str, str]] = []
+        self.quiz: list = []
         self.q_index = 0
         self.q_score = 0
         self._build()
@@ -203,7 +195,7 @@ class PracticeView:
         palette = self.app.palette
         row = ttk.Frame(p)
         row.pack(fill="x", pady=(0, 8))
-        self.topic_box = kit.combo(row, self.app.topic, tuple(TOPICS), 16, self.reset)
+        self.topic_box = kit.combo(row, self.app.topic, (), 16, self.reset)
         self.topic_box.pack(side="left")
         self.cards_button = kit.button(row, "Flashcards", self.reset)
         self.cards_button.pack(side="left", padx=7)
@@ -226,40 +218,33 @@ class PracticeView:
         self.note.pack(fill="x", pady=(8, 0))
 
     # -- data --------------------------------------------------------------
-    def records(self) -> dict:
-        return (
-            self.app.data.setdefault("cards", {})
-            .setdefault(self.app.active_language, {})
-            .setdefault(self.app.topic.get(), {})
-        )
-
     def update_progress(self) -> None:
-        lang = self.app.active_language
-        stats = self.app.data.get("cards", {}).get(lang, {})
-        reviewed = sum(len(entries) for entries in stats.values())
-        best = self.app.data.get("scores", {}).get(lang, {}).get(self.app.topic.get())
-        replies = self.app.data.get("ai_replies", {}).get(lang, 0)
+        app = self.app
+        language = app.active_language
+        reviewed = app.session.reviewed_total(language)
+        best = app.session.best_quiz(language, app.topic.get())
+        replies = app.session.ai_replies(language)
         best_text = f"{best}/6" if best is not None else "not taken"
         self.progress_label.configure(
-            text=f"{reviewed} cards reviewed  ·  Best quiz: {best_text}  ·  {replies} AI replies"
+            text=f"{reviewed} cards in review  ·  Best quiz: {best_text}  ·  {replies} AI replies"
+            f"  ·  Scheduler: {app.scheduler_name}"
         )
 
     # -- flashcards --------------------------------------------------------
     def reset(self) -> None:
-        now = self.app.clock()
-        cards = deck(self.app.active_language, self.app.topic.get())
-        records = self.records()
-        self.pile = sorted(
-            cards,
-            key=lambda pair: (
-                records.get(pair[0], {}).get("due", 0) > now,
-                records.get(pair[0], {}).get("due", 0),
-            ),
-        )
-        self.due_count = sum(records.get(en, {}).get("due", 0) <= now for en, _ in self.pile)
+        app = self.app
+        if not hasattr(app, "session"):
+            return
+        language = app.active_language
+        topic = app.topic.get()
+        self.pile = app.session.queue(language, topic)
+        self.due_count = app.session.due_count(self.pile)
         self.card_index = 0
         self.update_progress()
-        self.note.configure(text=NOTES.get(self.app.active_language, "Practice at your own pace. Cards you miss return sooner."))
+        note = app.catalog.note(language) if app.catalog.deck(language) else NOTES.get(
+            language, "Practice at your own pace. Cards you miss return sooner."
+        )
+        self.note.configure(text=note)
         self.show_card()
 
     def clear_actions(self) -> None:
@@ -277,64 +262,68 @@ class PracticeView:
             self.back.configure(text="Use the AI Tutor tab to practice with your model.")
         elif self.card_index >= len(self.pile):
             self.card_tag.configure(text="ROUND COMPLETE")
-            self.front.configure(text="You finished the deck.")
-            self.back.configure(text="Your ratings are saved on this computer.")
+            self.front.configure(text="You finished this round.")
+            self.back.configure(text="Reviews are saved on this computer. Due cards return to the queue.")
             self.app.kit.button(self.actions, "Review again", self.reset).pack(anchor="w")
         else:
-            english, _ = self.pile[self.card_index]
-            self.card_tag.configure(text=f"FLASHCARD  {self.card_index + 1} / {len(self.pile)}   ·   {self.due_count} DUE AT START")
-            self.front.configure(text=english)
+            card = self.pile[self.card_index]
+            self.card_tag.configure(
+                text=f"FLASHCARD  {self.card_index + 1} / {len(self.pile)}   ·   {self.due_count} DUE AT START"
+            )
+            self.front.configure(text=card.front)
             self.app.kit.button(self.actions, "Reveal translation", self.reveal, True).pack(anchor="w")
 
     def reveal(self) -> None:
-        _, target = self.pile[self.card_index]
-        self.back.configure(text=target)
+        card = self.pile[self.card_index]
+        self.back.configure(text=card.back)
         self.clear_actions()
-        self.app.kit.button(self.actions, "Practice again", lambda: self.rate(Rating.AGAIN)).pack(side="left")
-        self.app.kit.button(self.actions, "I knew it", lambda: self.rate(Rating.GOOD), True).pack(side="left", padx=8)
+        for rating in (Rating.AGAIN, Rating.HARD, Rating.GOOD, Rating.EASY):
+            self.app.kit.button(
+                self.actions,
+                f"{int(rating)}  {rating.name.title()}",
+                lambda r=rating: self.rate(r),
+                rating == Rating.GOOD,
+            ).pack(side="left", padx=(0, 6))
 
     def rate(self, rating: Rating) -> None:
-        english, _ = self.pile[self.card_index]
-        record = self.records().get(english, {})
-        state = self.app.state_from_record(record)
-        new_state = self.scheduler.rate(state, rating, self.app.clock())
-        self.records()[english] = self.app.record_from_state(new_state)
-        self.app.save()
+        if self.card_index >= len(self.pile):
+            return
+        card = self.pile[self.card_index]
+        self.app.session.rate(card, rating)
         self.update_progress()
         self.card_index += 1
         self.show_card()
 
     # -- quiz --------------------------------------------------------------
     def start_quiz(self) -> None:
-        self.quiz = deck(self.app.active_language, self.app.topic.get())
-        if not self.quiz:
+        cards = self.app.session.cards(self.app.active_language, self.app.topic.get())
+        if not cards:
             return
+        self.quiz = list(cards)
         random.shuffle(self.quiz)
         self.q_index, self.q_score = 0, 0
         self.show_question()
 
     def show_question(self) -> None:
-        palette = self.app.palette
         self.clear_actions()
         self.back.configure(text="")
         if self.q_index == len(self.quiz):
-            scores = self.app.data.setdefault("scores", {}).setdefault(self.app.active_language, {})
             topic = self.app.topic.get()
-            scores[topic] = max(self.q_score, scores.get(topic, 0))
-            self.app.save()
+            best = self.app.session.record_quiz(self.app.active_language, topic, self.q_score, len(self.quiz))
             self.update_progress()
             self.card_tag.configure(text="QUIZ COMPLETE")
             self.front.configure(text=f"{self.q_score} out of {len(self.quiz)} correct")
-            self.back.configure(text="Your best score is saved on this computer.")
+            self.back.configure(text=f"Best score: {best} out of {len(self.quiz)}. Saved on this computer.")
             self.app.kit.button(self.actions, "Try again", self.start_quiz).pack(anchor="w")
             return
-        english, answer = self.quiz[self.q_index]
-        options = [answer, *random.sample([target for _, target in self.quiz if target != answer], 3)]
+        card = self.quiz[self.q_index]
+        others = [item.back for item in self.quiz if item.back != card.back]
+        options = [card.back, *random.sample(others, min(3, len(others)))]
         random.shuffle(options)
         self.card_tag.configure(text=f"QUICK QUIZ  {self.q_index + 1} / {len(self.quiz)}")
-        self.front.configure(text=english)
+        self.front.configure(text=card.front)
         for choice in options:
-            self.app.kit.button(self.actions, choice, lambda c=choice, a=answer: self.grade(c, a)).pack(fill="x", pady=2)
+            self.app.kit.button(self.actions, choice, lambda c=choice, a=card.back: self.grade(c, a)).pack(fill="x", pady=2)
 
     def grade(self, choice: str, answer: str) -> None:
         correct = choice == answer
@@ -347,12 +336,15 @@ class PracticeView:
         self.q_index += 1
         self.show_question()
 
+    def stop_timers(self) -> None:
+        """Speech and audio stops are owned by the speech view in a later phase."""
+
     def set_busy(self, busy: bool) -> None:
         """Practice does not use the network, so nothing is disabled."""
 
 
 class ConnectView:
-    """Provider and model setup."""
+    """Provider and model setup, plus data tools."""
 
     def __init__(self, app, frame: ttk.Frame) -> None:
         self.app = app
@@ -404,8 +396,31 @@ class ConnectView:
             wraplength=680,
         ).pack(fill="x")
 
+        ttk.Separator(p).pack(fill="x", pady=(18, 12))
+        kit.label(p, "Your data", 15, weight="bold").pack(anchor="w")
+        kit.label(
+            p,
+            "Cards and reviews live in a SQLite database in your user data folder. Backups are checked "
+            "before they are restored, and contain no tokens or chat transcripts.",
+            10,
+            palette.muted,
+            wraplength=680,
+            justify="left",
+            anchor="w",
+        ).pack(anchor="w", pady=(2, 8))
+        data_row = ttk.Frame(p)
+        data_row.pack(fill="x")
+        kit.button(data_row, "Import cards…", lambda: self.app.open_import()).pack(side="left")
+        kit.button(data_row, "Export deck", self.app.export_deck).pack(side="left", padx=6)
+        kit.button(data_row, "Export progress", lambda: self.app.export_progress("json")).pack(side="left")
+        kit.button(data_row, "CSV progress", lambda: self.app.export_progress("csv")).pack(side="left", padx=6)
+        kit.button(data_row, "Back up now", self.app.make_backup).pack(side="left", padx=(12, 0))
+        kit.button(data_row, "Restore…", self.app.restore).pack(side="left", padx=6)
+        self.data_note = kit.label(p, "", 10, palette.muted, anchor="w")
+        self.data_note.pack(fill="x", pady=(8, 0))
+
     def load_engine(self, name: str) -> None:
-        cfg = self.app.configs.get(name, {})
+        cfg = self.app.providers.get(name, {})
         self.app.endpoint.set(cfg.get("address", ENGINES[name][0]))
         self.app.model.set(cfg.get("model", ""))
         self.app.token.set(self.app.tokens.get(name, ""))
@@ -414,7 +429,7 @@ class ConnectView:
         self.conn_note.configure(text=f"Default address: {ENGINES[name][0]}", fg=self.app.palette.muted)
 
     def save_engine(self, name: str) -> None:
-        self.app.configs[name] = {
+        self.app.providers[name] = {
             "address": self.app.endpoint.get().strip(),
             "model": self.app.model.get().strip(),
         }
@@ -475,11 +490,4 @@ class ConnectView:
         self.scan_button.state(["disabled"] if busy else ["!disabled"])
 
 
-__all__ = [
-    "ConnectView",
-    "PracticeView",
-    "TutorView",
-    "LANGUAGES",
-    "MODES",
-    "TutorError",
-]
+__all__ = ["ConnectView", "PracticeView", "TutorView", "TutorError"]

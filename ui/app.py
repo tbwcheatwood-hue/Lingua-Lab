@@ -1,20 +1,33 @@
 """The Lingua Lab main window."""
 from __future__ import annotations
 
+import json
 import sys
 import time
 import tkinter as tk
 import tkinter.font as tkfont
 from pathlib import Path
-from tkinter import ttk
+from tkinter import filedialog, messagebox, ttk
 
-from core.decks import LANGUAGES
+from core.decks import DEFAULT_LANGUAGE, Card, DeckCatalog, catalog
+from core.exchange import (
+    BackupError,
+    create_backup,
+    deck_json,
+    inspect_backup,
+    progress_json,
+    restore_backup,
+    write_text,
+)
 from core.jobs import JobRunner
-from core.paths import profile_path
-from core.profile import Profile
-from core.scheduler import CardState
+from core.legacy import LegacyError, import_v01
+from core.paths import backups_dir, database_path, exports_dir, legacy_profile_path
+from core.scheduler import Scheduler, scheduler_status, select_scheduler
+from core.storage import Storage
+from core.study import StudySession
 from engine.prompts import LEVELS, MODES, SCENARIOS
 from engine.providers import ENGINES
+from ui.dialogs import ImportDialog
 from ui.shortcuts import Shortcuts
 from ui.theme import PALETTE, apply_style
 from ui.views import ConnectView, PracticeView, TutorView
@@ -27,22 +40,44 @@ DEFAULT_ENGINE = next(iter(ENGINES))
 class LinguaLab:
     """Native study window: tutor, offline practice and provider settings."""
 
-    def __init__(self, root: tk.Tk, path=None, *, clock=None, db_path=None, data_dir=None) -> None:
+    def __init__(
+        self,
+        root: tk.Tk,
+        path=None,
+        *,
+        clock=None,
+        db_path=None,
+        catalog_override: DeckCatalog | None = None,
+        scheduler: Scheduler | None = None,
+    ) -> None:
         self.root = root
         self.clock = clock or time.time
         self.is_mac = sys.platform == "darwin"
-        self.profile = Profile(Path(path) if path else profile_path())
-        self.data = self.profile.data
+        self.db_path = Path(db_path) if db_path else self._derive_db_path(path)
+        self.legacy_path = self._derive_legacy_path(path)
+        self.catalog = catalog_override or catalog()
         self.messages: dict[tuple, list] = {}
         self.jobs = JobRunner()
         self.busy = False
         self._handlers: dict[int, object] = {}
         self._alive = True
         self.link_status = "Not tested"
+        self.legacy_note = ""
+
+        self.store = Storage(self.db_path, self.clock)
+        self.scheduler_pref = str(self.store.get_setting("scheduler", "auto"))
+        self.scheduler = scheduler or select_scheduler(self.scheduler_pref)
+        self.session = StudySession(self.store, self.catalog, self.scheduler, self.clock)
+        self.import_legacy_if_needed()
+
+        saved = self.store.settings()
+        self.providers = dict(saved.get("providers") or {})
+        self.configs = self.providers
+        self.tokens: dict[str, str] = {}
 
         root.title(TITLE)
-        root.geometry("1010x760")
-        root.minsize(740, 660)
+        root.geometry("1010x780")
+        root.minsize(740, 680)
         root.configure(bg=PALETTE.bg)
         self.palette = PALETTE
         self.family = tkfont.nametofont("TkDefaultFont").actual("family")
@@ -50,20 +85,21 @@ class LinguaLab:
         self.kit = Widgetkit(self.family, PALETTE)
         apply_style(root, self.family, PALETTE)
 
-        self.language = tk.StringVar(value=self._saved_language())
+        self.language = tk.StringVar(value=self._saved_language(saved))
         self.active_language = self.language.get()
-        self.level = tk.StringVar(value=self.data.get("level", LEVELS[0]))
+        self.level = tk.StringVar(value=saved.get("level") if saved.get("level") in LEVELS else LEVELS[0])
         self.mode = tk.StringVar(value=MODES[0])
-        self.scenario = tk.StringVar(value=SCENARIOS[0])
-        self.topic = tk.StringVar(value="First words")
-        saved_engine = self.data.get("engine", DEFAULT_ENGINE)
+        saved_scenario = saved.get("scenario")
+        self.scenario = tk.StringVar(value=saved_scenario if saved_scenario in SCENARIOS else SCENARIOS[0])
+        topics = self.session.topics(self.active_language)
+        saved_topic = saved.get("topic")
+        self.topic = tk.StringVar(value=saved_topic if saved_topic in topics else (topics[0] if topics else "First words"))
+        saved_engine = saved.get("engine", DEFAULT_ENGINE)
         self.engine = tk.StringVar(value=saved_engine if saved_engine in ENGINES else DEFAULT_ENGINE)
         self.last_engine = self.engine.get()
         self.endpoint = tk.StringVar()
         self.model = tk.StringVar()
         self.token = tk.StringVar()
-        self.tokens: dict[str, str] = {}
-        self.configs = self.data.setdefault("servers", {})
 
         self.setup_shell()
         self.tutor = TutorView(self, self.tutor_panel)
@@ -76,35 +112,57 @@ class LinguaLab:
         self.install_shortcuts()
         self.root.after(75, self.process_jobs)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+        if self.legacy_note:
+            self.set_status(self.legacy_note)
+
+    # -- paths and first run ----------------------------------------------
+    @staticmethod
+    def _derive_db_path(path) -> Path:
+        if path is None:
+            return database_path()
+        path = Path(path)
+        return path.with_suffix(".db") if path.suffix == ".json" else path
+
+    @staticmethod
+    def _derive_legacy_path(path) -> Path:
+        if path is None:
+            return legacy_profile_path()
+        path = Path(path)
+        return path if path.suffix == ".json" else path / "progress.json"
+
+    def import_legacy_if_needed(self) -> None:
+        try:
+            report = import_v01(self.store, self.catalog, self.legacy_path, clock=self.clock)
+        except (LegacyError, OSError) as exc:
+            self.legacy_note = f"The v0.1 profile could not be imported: {exc}"
+            return
+        if report.found and not report.already_imported:
+            self.legacy_note = (
+                f"Imported {report.imported_cards} card schedules from the v0.1 profile. "
+                f"Backup: {report.backup.name if report.backup else 'not written'}."
+            )
+            if report.skipped_cards:
+                self.legacy_note += f" {report.skipped_cards} cards were not recognised."
+
+    def _saved_language(self, saved: dict) -> str:
+        names = self.catalog.languages()
+        saved_language = saved.get("language")
+        if isinstance(saved_language, str) and saved_language.strip():
+            return saved_language.strip()[:65]
+        return DEFAULT_LANGUAGE if DEFAULT_LANGUAGE in names else (names[0] if names else DEFAULT_LANGUAGE)
 
     # -- state -------------------------------------------------------------
-    def _saved_language(self) -> str:
-        saved = self.data.get("language")
-        if isinstance(saved, str) and (saved in LANGUAGES or saved.strip()):
-            return saved.strip()[:65] or next(iter(LANGUAGES))
-        return next(iter(LANGUAGES))
+    @property
+    def scheduler_name(self) -> str:
+        return self.scheduler.name
 
-    def state_from_record(self, record: dict) -> CardState:
-        return CardState(
-            step=int(record.get("step", 0)),
-            interval=float(record.get("interval", 0.0)),
-            ease=float(record.get("ease", 2.5)),
-            lapses=int(record.get("lapses", 0)),
-            reps=int(record.get("reps", 0)),
-            due=int(record.get("due", 0)),
-            last_review=int(record.get("last_review", 0)),
+    def key(self) -> tuple:
+        return (
+            self.active_language,
+            self.level.get(),
+            self.mode.get(),
+            self.scenario.get() if self.mode.get() == "Role-play" else "",
         )
-
-    def record_from_state(self, state: CardState) -> dict:
-        return {
-            "step": state.step,
-            "due": int(state.due),
-            "interval": float(state.interval),
-            "ease": state.ease,
-            "lapses": state.lapses,
-            "reps": state.reps,
-            "last_review": state.last_review,
-        }
 
     # -- layout ------------------------------------------------------------
     def setup_shell(self) -> None:
@@ -116,7 +174,7 @@ class LinguaLab:
         bar = ttk.Frame(self.root, padding=(22, 12))
         bar.pack(fill="x")
         self.kit.label(bar, "LANGUAGE", 9, PALETTE.muted, weight="bold").pack(side="left", padx=(0, 6))
-        self.lang_box = self.kit.combo(bar, self.language, [*LANGUAGES, "＋ Other language…"], 27, self.choose_language)
+        self.lang_box = self.kit.combo(bar, self.language, [*self.catalog.languages(), "＋ Other language…"], 27, self.choose_language)
         self.lang_box.pack(side="left")
         self.kit.label(bar, "LEVEL", 9, PALETTE.muted, weight="bold").pack(side="left", padx=(13, 6))
         self.lvl_box = self.kit.combo(bar, self.level, LEVELS, 20, self.change_context)
@@ -161,30 +219,22 @@ class LinguaLab:
         self.scan_button = self.connect.scan_button
         self.conn_note = self.connect.conn_note
 
+    def install_shortcuts(self) -> None:
+        self.shortcuts = Shortcuts(self.root, {"escape": self.escape})
+        self.shortcuts.install()
+
     # Practice state lives in the practice view; expose it for scripts and tests.
     @property
     def quiz(self):
         return self.practice.quiz
 
-    @quiz.setter
-    def quiz(self, value):
-        self.practice.quiz = value
-
     @property
     def q_index(self):
         return self.practice.q_index
 
-    @q_index.setter
-    def q_index(self, value):
-        self.practice.q_index = value
-
     @property
     def q_score(self):
         return self.practice.q_score
-
-    @q_score.setter
-    def q_score(self, value):
-        self.practice.q_score = value
 
     @property
     def pile(self):
@@ -197,15 +247,6 @@ class LinguaLab:
     @property
     def due_count(self):
         return self.practice.due_count
-
-    def install_shortcuts(self) -> None:
-        self.shortcuts = Shortcuts(
-            self.root,
-            {
-                "escape": self.escape,
-            },
-        )
-        self.shortcuts.install()
 
     # -- language and mode -------------------------------------------------
     def choose_language(self) -> None:
@@ -226,18 +267,14 @@ class LinguaLab:
 
     def activate_language(self) -> None:
         self.active_language = self.language.get()
-        extras = [self.active_language] if self.active_language not in LANGUAGES else []
-        self.lang_box.configure(values=[*LANGUAGES, *extras, "＋ Other language…"])
-        self.change_context()
+        extra = [self.active_language] if self.active_language not in self.catalog.languages() else []
+        self.lang_box.configure(values=[*self.catalog.languages(), *extra, "＋ Other language…"])
+        topics = self.session.topics(self.active_language)
+        self.topic_box.configure(values=topics)
+        if self.topic.get() not in topics:
+            self.topic.set(topics[0] if topics else "First words")
         self.practice.reset()
-
-    def key(self) -> tuple:
-        return (
-            self.active_language,
-            self.level.get(),
-            self.mode.get(),
-            self.scenario.get() if self.mode.get() == "Role-play" else "",
-        )
+        self.change_context()
 
     def change_context(self) -> None:
         self.tutor.scene_box.state(["!disabled"] if self.mode.get() == "Role-play" else ["disabled"])
@@ -284,21 +321,184 @@ class LinguaLab:
                 done(result.value, result.error)
         self.root.after(75, self.process_jobs)
 
-    # -- persistence -------------------------------------------------------
+    # -- settings ----------------------------------------------------------
     def current_server(self) -> tuple[str, str, str]:
         return self.engine.get(), self.endpoint.get(), self.token.get()
 
     def save(self) -> None:
         self.connect.save_engine(self.last_engine)
-        self.data.update(language=self.active_language, level=self.level.get(), engine=self.engine.get())
         try:
-            self.profile.save()
-        except OSError:
-            self.set_status("Could not save progress. Check storage permissions.", error=True)
+            self.store.set_settings(
+                {
+                    "language": self.active_language,
+                    "level": self.level.get(),
+                    "engine": self.engine.get(),
+                    "scenario": self.scenario.get(),
+                    "topic": self.topic.get(),
+                    "providers": self.providers,
+                    "scheduler": self.scheduler_pref,
+                }
+            )
+        except (OSError, ValueError) as exc:
+            self.set_status(f"Could not save settings: {exc}", error=True)
+
+    # -- data tools --------------------------------------------------------
+    def open_import(self, path=None, *, reimport: bool = False) -> None:
+        if self.busy:
+            return
+        if path is None:
+            path = filedialog.askopenfilename(
+                parent=self.root,
+                title="Import cards",
+                filetypes=[("Card files", "*.csv *.apkg *.txt"), ("CSV", "*.csv"), ("Anki package", "*.apkg")],
+            )
+            if not path:
+                return
+        from core.exchange import preview_apkg, preview_csv
+
+        language = self.active_language
+        existing = [*self.catalog.cards(language, self.topic.get()), *self.session.cards(language, self.topic.get())]
+        suffix = Path(path).suffix.lower()
+        self.set_status(f"Reading {Path(path).name}…")
+
+        def work():
+            if suffix == ".apkg":
+                return preview_apkg(path, existing=existing)
+            return preview_csv(path, existing=existing)
+
+        def done(preview, error):
+            if error:
+                self.set_status(error, error=True)
+                messagebox.showerror("Import failed", error, parent=self.root)
+                return
+            self._import_dialog = ImportDialog(
+                self, preview, language=language, existing=existing, on_commit=self.finish_import, reimport=reimport
+            )
+
+        self.run_job(work, done, label="import-preview")
+
+    def finish_import(self, result) -> None:
+        self.topic.set(result.topic)
+        self.activate_language()
+        self.set_status(
+            f"Imported {result.added} card(s) into {result.topic}; {result.skipped} skipped."
+        )
+
+    def export_deck(self) -> None:
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Export deck",
+            initialdir=str(exports_dir()),
+            initialfile=f"{self.active_language.split(' (')[0].lower().replace(' ', '-')}-deck.json",
+            defaultextension=".json",
+            filetypes=[("JSON", "*.json")],
+        )
+        if not path:
+            return
+        extra = [
+            Card(id=item["card_id"], front=item["front"], back=item["back"], accept=tuple(item["accept"]),
+                 tags=tuple(item["tags"]), deck_id="imported", language=self.active_language)
+            for item in self.store.imported_cards(self.active_language)
+        ]
+        try:
+            data = deck_json(self.catalog, self.active_language, extra=extra)
+            write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        except (OSError, ValueError) as exc:
+            self.set_status(f"Export failed: {exc}", error=True)
+            return
+        self.set_status(f"Deck exported to {path}.")
+
+    def export_progress(self, fmt: str = "json") -> None:
+        from core.exchange import progress_csv
+
+        suffix = ".csv" if fmt == "csv" else ".json"
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="Export progress",
+            initialdir=str(exports_dir()),
+            initialfile=f"lingua-lab-progress{suffix}",
+            defaultextension=suffix,
+            filetypes=[("CSV", "*.csv")] if fmt == "csv" else [("JSON", "*.json")],
+        )
+        if not path:
+            return
+        try:
+            if fmt == "csv":
+                write_text(path, progress_csv(self.store, self.active_language))
+            else:
+                data = progress_json(self.store, self.catalog, self.active_language)
+                write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        except OSError as exc:
+            self.set_status(f"Export failed: {exc}", error=True)
+            return
+        self.set_status(f"Progress exported to {path}.")
+
+    def make_backup(self) -> None:
+        try:
+            path = create_backup(self.store, self.catalog, backups_dir(), self.clock)
+        except OSError as exc:
+            messagebox.showerror("Backup failed", str(exc), parent=self.root)
+            return
+        messagebox.showinfo(
+            "Backup created",
+            f"Saved a checked copy of your study data:\n{path}\n\nIt contains no tokens or chat transcripts.",
+            parent=self.root,
+        )
+        self.connect.data_note.configure(text=f"Last backup: {path.name}", fg=self.palette.green)
+
+    def restore(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Restore a backup",
+            initialdir=str(backups_dir()),
+            filetypes=[("Lingua Lab backup", "*.zip")],
+        )
+        if not path:
+            return
+        try:
+            info = inspect_backup(path)
+        except BackupError as exc:
+            messagebox.showerror("Restore failed", str(exc), parent=self.root)
+            return
+        if not messagebox.askyesno(
+            "Restore backup",
+            f"Replace the current study data with this backup?\n\n{info.manifest.get('cards_learned', 0)} cards learned, "
+            f"{info.manifest.get('reviews', 0)} reviews, made {info.manifest.get('created_iso', 'earlier')}.\n"
+            "A copy of the current database is kept next to it.",
+            parent=self.root,
+        ):
+            return
+        self.practice.stop_timers()
+        self.store.close()
+        try:
+            restore_backup(path, self.db_path, self.clock)
+        except (BackupError, OSError) as exc:
+            messagebox.showerror("Restore failed", str(exc), parent=self.root)
+        self.reopen_store()
+        self.set_status("Backup restored.")
+
+    def reopen_store(self) -> None:
+        self.store = Storage(self.db_path, self.clock)
+        self.scheduler_pref = str(self.store.get_setting("scheduler", "auto"))
+        self.scheduler = select_scheduler(self.scheduler_pref)
+        self.session = StudySession(self.store, self.catalog, self.scheduler, self.clock)
+        saved = self.store.settings()
+        self.providers = dict(saved.get("providers") or {})
+        self.configs = self.providers
+        if saved.get("level") in LEVELS:
+            self.level.set(saved["level"])
+        self.activate_language()
+        self.connect.load_engine(self.last_engine)
+
+    def scheduler_summary(self) -> str:
+        status = scheduler_status()
+        return status["name"]
 
     def close(self) -> None:
         self._alive = False
+        self.practice.stop_timers()
         self.save()
+        self.store.close()
         self.root.destroy()
 
 

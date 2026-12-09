@@ -20,9 +20,12 @@ classifiers = [
   "Topic :: Education",
 ]
 # Offline study and the Tk window need only the standard library and Tk,
-# which is an OS package. These are the pure-Python pieces that make the
-# bundled abilities better when present.
-dependencies = []
+# which is an OS package. fsrs is the maintained FSRS scheduler. Without it
+# (for example in the Debian package) the app uses its built-in SM-2 scheduler
+# and labels that clearly.
+dependencies = [
+  "fsrs>=6.0",
+]
 
 [project.optional-dependencies]
 # Optional local text-to-speech. Models are never downloaded automatically;
@@ -40,7 +43,8 @@ ai-speech = [
   "kokoro>=0.9.4",
   "faster-whisper>=1.0.3",
 ]
-# Reading newer zstd-compressed Anki archives.
+# Reading newer zstd-compressed Anki archives. Anki import explains the
+# missing package instead of failing silently.
 anki = ["zstandard>=0.22"]
 dev = [
   "pytest>=8.0",

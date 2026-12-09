@@ -71,7 +71,9 @@ python3 -m pytest
 
 Pick a language and CEFR level (A1 to C2). **AI tutor** offers conversation, guided role-play, and writing correction. Start with an AI prompt or type your own. Choose **Other language…** to request a language or dialect that is not bundled; the tutor supports it, offline decks do not.
 
-**Offline practice** has flashcards and multiple-choice quizzes in Spanish (Latin America), French, German, Italian, Brazilian Portuguese, Japanese, Korean, Mandarin (Simplified), Dutch, Swedish, Turkish, and Polish. The two starter topics cover greetings and café phrases. Reviews prioritize due cards. Use Ctrl+Enter (Command+Enter on macOS) to send a tutor message. You can paste from system dictation; the app does not use a microphone.
+**Offline practice** has flashcards and multiple-choice quizzes in Spanish (Latin America), French, German, Italian, Brazilian Portuguese, Japanese, Korean, Mandarin (Simplified), Dutch, Swedish, Turkish, and Polish. The two starter topics cover greetings and café phrases. Reviews prioritize due cards. After you reveal a card, choose **Again**, **Hard**, **Good**, or **Easy**; the app schedules the next review from that answer. Use Ctrl+Enter (Command+Enter on macOS) to send a tutor message. You can paste from system dictation; the app does not use a microphone.
+
+Reviews are scheduled with FSRS when the optional `fsrs` package is installed (the pip install includes it), and with the built-in SM-2 scheduler otherwise. The practice tab names the scheduler in use, so the label always matches what runs.
 
 ## Connect a model
 
@@ -83,11 +85,25 @@ Private LAN addresses are also supported. Only use a server you trust; it receiv
 
 ## Data
 
-Study progress and non-secret settings are stored in `LinguaLab/progress.json` under your user's app data directory:
+Study data is a SQLite database in your user data folder:
 
-- Linux: `~/.local/share/LinguaLab/`
-- macOS: `~/Library/Application Support/LinguaLab/`
-- Windows: `%LOCALAPPDATA%\LinguaLab\`
+- Linux: `~/.local/share/LinguaLab/lingua_lab.db`
+- macOS: `~/Library/Application Support/LinguaLab/lingua_lab.db`
+- Windows: `%LOCALAPPDATA%\LinguaLab\lingua_lab.db`
+
+The database holds card state, every review event, quiz scores, streaks and settings. Each review writes the event and the new card state in one transaction. Schema migrations are transactional and recorded, so starting the app twice is safe.
+
+**Upgrading from v0.1:** the first start imports `LinguaLab/progress.json` automatically. Card schedules, best quiz scores, preferences, provider settings and counters are kept. A copy of the original file is written to `LinguaLab/backups/`, and the original is left in place. No review history or streak is invented from the old totals, so a fresh import shows no past reviews.
+
+**Backup and restore** are in **Connection → Your data**. A backup is a zip with a consistent database copy and a SHA-256 manifest. Restore checks the manifest and the database integrity first, then keeps a `lingua_lab.pre-restore-<stamp>.db` copy of the current data. Backups never contain tokens or chat transcripts.
+
+## Import and export
+
+**Import cards** accepts CSV and Anki `.apkg` files. Every import shows a preview first, with the valid, duplicate and invalid rows counted and listed. For CSV you choose the front and back columns and re-read the file. Choose **Skip duplicates** or **Merge** (update the stored copy); the accepted rows are written in one transaction. Imported cards appear as a topic named **Imported** (or the topic you type).
+
+Anki archives are read without extracting them: paths are checked, archive and note counts are capped, and card HTML is reduced to plain text. Card templates and scripts never run. Older `collection.anki2` archives and zstd-compressed `collection.anki21` archives are supported; the second kind needs the optional `zstandard` package (`python3 -m pip install .[anki]`), and the app says so if it is missing. Anki maps the first field to the front and the second field to the back.
+
+Export the current deck as JSON, or the progress as JSON or CSV, from **Connection → Your data**. JSON deck exports use the same versioned format as the starter decks, so they can be kept as a deck of your own.
 
 ## Troubleshooting
 
@@ -102,7 +118,8 @@ Study progress and non-secret settings are stored in `LinguaLab/progress.json` u
 | Path | Purpose |
 | --- | --- |
 | `lingua_lab.py` | Thin entry point: imports the window and starts it |
-| `core/` | Deck data, JSON profile, spacing schedule and background jobs |
+| `core/` | Deck loader, SQLite store, schedulers, study session, legacy import, import/export and jobs |
+| `decks/` | Versioned JSON starter decks with stable card IDs |
 | `engine/` | Provider adapters, prompts and bounded HTTP |
 | `ui/` | Window, views, widgets and shortcuts |
 | `decks/` | Versioned JSON starter decks |
