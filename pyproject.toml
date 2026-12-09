@@ -28,6 +28,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The default install is the core: Tk window, SQLite, FSRS deck I/O and JSON.
+# This extra exists so "core" can be requested explicitly and documented.
+core = ["fsrs>=6.0"]
 # Optional local text-to-speech. Models are never downloaded automatically;
 # see docs/SETUP.md for model and licence steps.
 tts = [
@@ -38,6 +41,26 @@ tts = [
 # Optional offline speech recognition.
 stt = [
   "faster-whisper>=1.0.3",
+]
+# Offline speech plus voice activity detection for the hands-free drill.
+speech = [
+  "faster-whisper>=1.0.3",
+  "piper-tts>=1.2.0",
+  "kokoro>=0.9.4",
+  "soundfile>=0.12",
+  "silero-vad>=5.0",
+]
+# Media import: article/EPUB reading needs no extra package (EPUB is parsed
+# with the standard library); yt-dlp is used only for a URL import helper and
+# ffmpeg is an OS package.
+media = [
+  "yt-dlp>=2024.4.9",
+  "ebooklib>=0.18",
+]
+# Optional LAN/mobile companion server.
+companion = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
 ]
 ai-speech = [
   "piper-tts>=1.2.0",
@@ -52,6 +75,7 @@ dev = [
   "pytest>=8.0",
   "ruff>=0.6",
   "build>=1.2",
+  "httpx>=0.27",
 ]
 
 [project.scripts]
@@ -62,7 +86,7 @@ lingua-lab-window = "lingua_lab:main"
 
 [tool.setuptools]
 py-modules = ["lingua_lab", "engines", "lessons"]
-packages = ["core", "engine", "ui"]
+packages = ["core", "engine", "ui", "server"]
 include-package-data = false
 
 [tool.setuptools.data-files]

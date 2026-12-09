@@ -19,7 +19,7 @@ app="$root/usr/share/lingua-lab"
 install -d "$root/DEBIAN" "$app/decks"
 install -m644 lingua_lab.py engines.py lessons.py README.md "$app/"
 if [ -f docs/SETUP.md ]; then install -m644 docs/SETUP.md "$app/SETUP.md"; fi
-cp -R core engine ui "$app/"
+cp -R core engine ui server "$app/"
 find "$app" -name '__pycache__' -prune -exec rm -rf -- {} +
 for deck in decks/*.json; do
     [ -e "$deck" ] || continue
